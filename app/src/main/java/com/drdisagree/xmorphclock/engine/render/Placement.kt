@@ -1,5 +1,6 @@
 package com.drdisagree.xmorphclock.engine.render
 
+import com.drdisagree.xmorphclock.domain.model.FaceAlign
 import com.drdisagree.xmorphclock.domain.model.FaceTextEffect
 
 internal class Placement(

@@ -3,6 +3,9 @@ package com.drdisagree.xmorphclock.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.drdisagree.xmorphclock.domain.model.FaceKind
+import com.drdisagree.xmorphclock.domain.model.LyricsTuning
+import com.drdisagree.xmorphclock.domain.model.LyricsVersion
+import com.drdisagree.xmorphclock.domain.model.NowPlayingLyrics
 import com.drdisagree.xmorphclock.domain.model.PresetFileError
 import com.drdisagree.xmorphclock.domain.model.ThemeMode
 import com.drdisagree.xmorphclock.domain.model.WeatherCity
@@ -25,6 +28,10 @@ import com.drdisagree.xmorphclock.domain.usecase.SetClockEnabledUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetDepthEnabledUseCase
 import com.drdisagree.xmorphclock.domain.usecase.ComposePresetPreviewsUseCase
 import com.drdisagree.xmorphclock.domain.usecase.ObserveFacesUseCase
+import com.drdisagree.xmorphclock.domain.usecase.ObserveNowPlayingLyricsUseCase
+import com.drdisagree.xmorphclock.domain.usecase.PinLyricsVersionUseCase
+import com.drdisagree.xmorphclock.domain.usecase.SearchLyricsVersionsUseCase
+import com.drdisagree.xmorphclock.domain.usecase.SetLyricsTuningUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetDepthOpacityUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetDepthWidgetsFrontUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetThemeModeUseCase
@@ -74,6 +81,10 @@ class SettingsViewModel(
     private var citySearchJob: Job? = null
     private val transfer = MutableStateFlow<PresetTransfer?>(null)
     private val pendingImport = MutableStateFlow<PendingPresetImport?>(null)
+    private val versionsState = MutableStateFlow<LyricsVersionsUiState?>(null)
+    private var versionsJob: Job? = null
+
+    val lyricsVersions: StateFlow<LyricsVersionsUiState?> = versionsState.asStateFlow()
 
     val presetTransfer: StateFlow<PresetTransfer?> = transfer.asStateFlow()
     val presetImport: StateFlow<PendingPresetImport?> = pendingImport.asStateFlow()
