@@ -11,14 +11,23 @@ internal object BackdropCache {
     private val cache = WeakHashMap<Bitmap, BackdropBlur>()
 
     fun of(source: Bitmap): BackdropBlur {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return BackdropBlur(source, source)
         synchronized(cache) { cache[source] }?.let { return it }
-        val input = if (source.config == Bitmap.Config.HARDWARE) source.copy(Bitmap.Config.ARGB_8888, false) else source
-        val blurred = BackdropBlur(
-            boxBlur(downscale(input, BLEND_DOWNSCALE), BLEND_BLUR_RADIUS),
-            boxBlur(downscale(input, GLASS_DOWNSCALE), GLASS_BLUR_RADIUS)
-        )
-        synchronized(cache) { cache[source] = blurred }
-        return blurred
+        return try {
+            val input = (if (source.config == Bitmap.Config.HARDWARE) source.copy(Bitmap.Config.ARGB_8888, false) else source)
+                ?: return BackdropBlur(source, source)
+            val blendDownscaled = downscale(input, BLEND_DOWNSCALE)
+            val glassDownscaled = downscale(input, GLASS_DOWNSCALE)
+            if (input !== source) input.recycle()
+            val blurred = BackdropBlur(
+                boxBlur(blendDownscaled, BLEND_BLUR_RADIUS).also { if (it !== blendDownscaled) blendDownscaled.recycle() },
+                boxBlur(glassDownscaled, GLASS_BLUR_RADIUS).also { if (it !== glassDownscaled) glassDownscaled.recycle() }
+            )
+            synchronized(cache) { cache[source] = blurred }
+            blurred
+        } catch (e: Throwable) {
+            BackdropBlur(source, source)
+        }
     }
 
     fun prepare(source: Bitmap) {

@@ -87,6 +87,8 @@ class PresetTransferRepositoryImpl(
             PresetFilePreview(error = e.error)
         } catch (_: IOException) {
             PresetFilePreview(error = PresetFileError.READ_FAILED)
+        } catch (_: Exception) {
+            PresetFilePreview(error = PresetFileError.DAMAGED)
         }
     }
 
@@ -95,15 +97,31 @@ class PresetTransferRepositoryImpl(
             val bundle = load(source)
             val chosen = bundle.closure(styles)
             if (chosen.isEmpty()) return@withContext PresetImportResult()
-            val ids = bundle.imageIds(chosen).associateWith { id -> images.adopt(id, bundle.images.getValue(id)) }
-            val fontIds = bundle.fontIds(chosen).associateWith { id -> fonts.adopt(bundle.fonts.getValue(id), bundle.fontNames[id].orEmpty()).id }
-            val created = chosen.associateWith { style -> create(style, bundle.faces.getValue(style), ids, fontIds) }
-            chosen.forEach { style -> bundle.layouts[style]?.let { mine.saveLayout(created.getValue(style), remap(it, created)) } }
+            val ids = bundle.imageIds(chosen).mapNotNull { id ->
+                val data = bundle.images[id] ?: return@mapNotNull null
+                id to images.adopt(id, data)
+            }.toMap()
+            val fontIds = bundle.fontIds(chosen).mapNotNull { id ->
+                val data = bundle.fonts[id] ?: return@mapNotNull null
+                id to fonts.adopt(data, bundle.fontNames[id].orEmpty()).id
+            }.toMap()
+            val created = chosen.mapNotNull { style ->
+                val face = bundle.faces[style] ?: return@mapNotNull null
+                val kind = FaceKind.of(style) ?: return@mapNotNull null
+                val newStyle = mine.create(kind, FaceFontRefs.remap(FaceImageRefs.remap(face, ids), fontIds))
+                style to newStyle
+            }.toMap()
+            chosen.forEach { style ->
+                val newStyle = created[style] ?: return@forEach
+                bundle.layouts[style]?.let { mine.saveLayout(newStyle, remap(it, created)) }
+            }
             PresetImportResult(imported = chosen.count { FaceKind.of(it) == FaceKind.CLOCK })
         } catch (e: PresetException) {
             PresetImportResult(error = e.error)
         } catch (_: IOException) {
             PresetImportResult(error = PresetFileError.READ_FAILED)
+        } catch (_: Exception) {
+            PresetImportResult(error = PresetFileError.DAMAGED)
         }
     }
 
@@ -125,7 +143,7 @@ class PresetTransferRepositoryImpl(
     }
 
     private fun create(style: Int, face: ClockFace, images: Map<String, String>, fonts: Map<String, String>): Int =
-        mine.create(requireNotNull(FaceKind.of(style)), FaceFontRefs.remap(FaceImageRefs.remap(face, images), fonts))
+        mine.create(FaceKind.of(style) ?: FaceKind.WIDGET, FaceFontRefs.remap(FaceImageRefs.remap(face, images), fonts))
 
     private fun remap(layout: Composition, styles: Map<Int, Int>): Composition =
         layout.copy(items = layout.items.map { item -> styles[item.style]?.takeUnless { item.clock }?.let { item.copy(style = it) } ?: item })

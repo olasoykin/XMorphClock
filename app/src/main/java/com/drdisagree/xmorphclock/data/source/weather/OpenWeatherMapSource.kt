@@ -26,16 +26,24 @@ internal object OpenWeatherMapSource {
         val icon = condition?.optString("icon").orEmpty()
         val isDay = !icon.endsWith("n")
         val code = WeatherCodes.fromOpenWeatherMap(condition?.optInt("id") ?: -1, isDay)
-        val speed = root.optJSONObject("wind")?.optDouble("speed") ?: 0.0
+        val temp = main.optDouble("temp", Double.NaN)
+        if (temp.isNaN()) return null
+        val tempMax = main.optDouble("temp_max", Double.NaN)
+        val tempMin = main.optDouble("temp_min", Double.NaN)
+        val rawSpeed = root.optJSONObject("wind")?.optDouble("speed", 0.0) ?: 0.0
+        val speed = if (rawSpeed.isNaN()) 0.0 else rawSpeed
+        val windCalculated = if (metric) speed * MS_TO_KMH else speed
+        val windInt = if (windCalculated.isFinite()) windCalculated.roundToInt().coerceAtLeast(0) else 0
+
         return WeatherSnapshot(
-            temperature = main.optDouble("temp").roundToInt(),
-            high = main.optDouble("temp_max").roundToInt(),
-            low = main.optDouble("temp_min").roundToInt(),
+            temperature = temp.roundToInt(),
+            high = if (!tempMax.isNaN()) tempMax.roundToInt() else temp.roundToInt(),
+            low = if (!tempMin.isNaN()) tempMin.roundToInt() else temp.roundToInt(),
             conditionCode = code,
             condition = WeatherCodes.condition(context, code),
             isDay = isDay,
-            humidity = main.optInt("humidity"),
-            wind = (if (metric) speed * MS_TO_KMH else speed).roundToInt(),
+            humidity = main.optInt("humidity", 0).coerceIn(0, 100),
+            wind = windInt,
             windUnit = if (metric) "km/h" else "mph",
             location = location.ifEmpty { root.optString("name") },
             metric = metric,

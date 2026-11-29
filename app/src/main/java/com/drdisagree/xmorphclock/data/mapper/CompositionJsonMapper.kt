@@ -40,6 +40,8 @@ object CompositionJsonMapper {
                             if (item.largeHeightStretch != 1f) put("largeHeightStretch", item.largeHeightStretch.toDouble())
                             if (item.smallWidthStretch != 1f) put("smallWidthStretch", item.smallWidthStretch.toDouble())
                             if (item.smallHeightStretch != 1f) put("smallHeightStretch", item.smallHeightStretch.toDouble())
+                            item.span?.let { put("span", it) }
+                            item.rowSpan?.let { put("rowSpan", it) }
                         }
                 )
             }
@@ -67,6 +69,8 @@ object CompositionJsonMapper {
                     largeHeightStretch = item.optDouble("largeHeightStretch", 1.0).toFloat(),
                     smallWidthStretch = item.optDouble("smallWidthStretch", 1.0).toFloat(),
                     smallHeightStretch = item.optDouble("smallHeightStretch", 1.0).toFloat(),
+                    span = if (item.has("span")) item.optInt("span").takeIf { it > 0 } else null,
+                    rowSpan = if (item.has("rowSpan")) item.optInt("rowSpan").takeIf { it > 0 } else null,
                     hidden = item.optJSONArray("hidden")?.let { list ->
                         List(list.length()) { list.optString(it) }.mapNotNullTo(HashSet()) { name -> ItemState.entries.firstOrNull { it.name == name } }
                     }.orEmpty()

@@ -46,9 +46,7 @@ class FontStore(private val context: Context) {
             val data = context.contentResolver.openInputStream(target)?.use { it.readBytes() } ?: return@withContext null
             if (!isFont(data)) return@withContext null
             adopt(data, displayName(uri))
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -87,7 +85,7 @@ class FontStore(private val context: Context) {
     }?.substringBeforeLast('.').orEmpty()
 
     private fun names(): Map<String, String> = try {
-        if (!index.isFile) emptyMap() else JSONObject(index.readText()).let { json -> json.keys().asSequence().associateWith { json.getString(it) } }
+        if (!index.isFile) emptyMap() else JSONObject(index.readText()).let { json -> json.keys().asSequence().associateWith { json.optString(it) } }
     } catch (_: JSONException) {
         emptyMap()
     } catch (_: IOException) {
@@ -106,9 +104,7 @@ class FontStore(private val context: Context) {
         return try {
             Font.Builder(ByteBuffer.allocateDirect(data.size).put(data).also { it.flip() }).build()
             true
-        } catch (_: IOException) {
-            false
-        } catch (_: IllegalArgumentException) {
+        } catch (_: Throwable) {
             false
         }
     }

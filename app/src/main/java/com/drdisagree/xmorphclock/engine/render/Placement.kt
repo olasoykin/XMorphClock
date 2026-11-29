@@ -22,5 +22,12 @@ internal class Placement(
     val hidden: Boolean = false,
     val tiltX: Float = 0f,
     val tiltY: Float = 0f,
-    val drop: Float = 0f
+    val drop: Float = 0f,
+    val widthRatio: Float = sumFloats(advances)
 )
+
+internal fun sumFloats(values: FloatArray): Float {
+    var total = 0f
+    for (i in values.indices) total += values[i]
+    return total
+}

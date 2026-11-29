@@ -33,21 +33,22 @@ internal object GlyphFieldBuilder {
 
     fun build(path: Path, bounds: RectF): GlyphField? {
         val longest = max(bounds.width(), bounds.height())
-        if (longest <= 0f) return null
-        val scale = SIDE / longest
-        val width = ceil(bounds.width() * scale).toInt() + PAD * 2
-        val height = ceil(bounds.height() * scale).toInt() + PAD * 2
-        val mask = createBitmap(width, height, Bitmap.Config.ALPHA_8)
-        Canvas(mask).apply {
-            translate(PAD.toFloat(), PAD.toFloat())
-            scale(scale, scale)
-            translate(-bounds.left, -bounds.top)
-            drawPath(path, paint)
-        }
-        val stride = mask.rowBytes
-        val pixels = ByteArray(stride * height)
-        mask.copyPixelsToBuffer(ByteBuffer.wrap(pixels))
-        mask.recycle()
+        if (!longest.isFinite() || longest <= 0f) return null
+        return try {
+            val scale = (SIDE / longest).coerceIn(0.01f, 100f)
+            val width = (ceil(bounds.width() * scale).toInt() + PAD * 2).coerceIn(PAD * 2 + 1, 1024)
+            val height = (ceil(bounds.height() * scale).toInt() + PAD * 2).coerceIn(PAD * 2 + 1, 1024)
+            val mask = createBitmap(width, height, Bitmap.Config.ALPHA_8)
+            Canvas(mask).apply {
+                translate(PAD.toFloat(), PAD.toFloat())
+                scale(scale, scale)
+                translate(-bounds.left, -bounds.top)
+                drawPath(path, paint)
+            }
+            val stride = mask.rowBytes
+            val pixels = ByteArray(stride * height)
+            mask.copyPixelsToBuffer(ByteBuffer.wrap(pixels))
+            mask.recycle()
         val count = width * height
         val coverage = FloatArray(count)
         val inside = FloatArray(count)
@@ -104,7 +105,7 @@ internal object GlyphFieldBuilder {
                 normalY[o] = level(ny * HALF + HALF)
             }
         }
-        return GlyphField(
+        GlyphField(
             shaderOf(depth, width, height),
             shaderOf(normalX, width, height),
             shaderOf(normalY, width, height),
@@ -113,6 +114,8 @@ internal object GlyphFieldBuilder {
             scale,
             deepest / scale
         )
+    } catch (e: Throwable) {
+        null
     }
 
     private fun level(value: Float): Byte = (value * LEVELS).roundToInt().coerceIn(0, LEVELS.toInt()).toByte()

@@ -31,15 +31,17 @@ internal class TextGlassRenderer {
         shader.setFloatUniform(FIELD_SCALE, field.scale)
         shader.setFloatUniform(DEPTH, field.depth)
         shader.setFloatUniform(REFRACTION, refraction.coerceAtMost(field.depth * MAX_REFRACTION_RATIO))
-        val maxRim = field.depth * MAX_RIM_RATIO
-        shader.setFloatUniform(RIM_WIDTH, rim.coerceIn(min(MIN_RIM / field.scale, maxRim), maxRim))
-        shader.setFloatUniform(BLUR, blur)
-        shader.setFloatUniform(EXPOSURE, exposure.coerceIn(0f, 1f))
+        val maxRim = (field.depth * MAX_RIM_RATIO).coerceAtLeast(0.001f)
+        val minRim = if (field.scale > 0f) min(MIN_RIM / field.scale, maxRim) else maxRim
+        val safeRim = if (rim.isFinite()) rim.coerceIn(minOf(minRim, maxRim), maxRim) else maxRim
+        shader.setFloatUniform(RIM_WIDTH, safeRim)
+        shader.setFloatUniform(BLUR, if (blur.isFinite()) blur else 0f)
+        shader.setFloatUniform(EXPOSURE, if (exposure.isFinite()) exposure.coerceIn(0f, 1f) else 1f)
         shader.setFloatUniform(DISPERSION, DISPERSION_AMOUNT)
         shader.setFloatUniform(SATURATION, SATURATION_AMOUNT)
-        shader.setFloatUniform(DIM, Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, tintAmount)
+        shader.setFloatUniform(DIM, Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, if (tintAmount.isFinite()) tintAmount else 0f)
         paint.shader = shader
-        paint.alpha = alpha
+        paint.alpha = alpha.coerceIn(0, 255)
         canvas.drawPath(path, paint)
         paint.shader = null
     }

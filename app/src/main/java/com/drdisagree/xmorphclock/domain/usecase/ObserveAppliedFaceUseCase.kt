@@ -9,7 +9,9 @@ import com.drdisagree.xmorphclock.domain.repository.FaceRepository
 import com.drdisagree.xmorphclock.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 class ObserveAppliedFaceUseCase(
     private val settings: SettingsRepository,
@@ -20,18 +22,33 @@ class ObserveAppliedFaceUseCase(
             faces.faces(FaceKind.WEATHER),
             faces.faces(FaceKind.WIDGET)
         ) { weathers, widgets ->
-            (weathers + widgets).associate { it.style to it.face }
+            buildMap(weathers.size + widgets.size) {
+                weathers.forEach { put(it.style, it.face) }
+                widgets.forEach { put(it.style, it.face) }
+            }
         }
+        val layoutSettings = settings.settings
+            .map { it.faceStyle to it.composition }
+            .distinctUntilChanged()
         return combine(
-            settings.settings,
+            layoutSettings,
             faces.faces(FaceKind.CLOCK),
             widgetCatalog,
             draft
-        ) { current, clocks, catalog, pending ->
-            val clock = (clocks.firstOrNull { it.style == current.faceStyle } ?: clocks.firstOrNull())?.face ?: return@combine null
-            val composition = pending ?: current.composition
-            val used = composition.widgetStyles.mapNotNull { style -> catalog[style]?.let { style to it } }.toMap()
-            FaceComposer.compose(ComposedFaces(clock, used, composition.retain(used.keys)))
+        ) { (faceStyle, currentComposition), clocks, catalog, pending ->
+            val clock = (clocks.firstOrNull { it.style == faceStyle } ?: clocks.firstOrNull())?.face ?: return@combine null
+            val composition = pending ?: currentComposition
+            val used = buildMap {
+                composition.widgetStyles.forEach { style ->
+                    catalog[style]?.let { put(style, it) }
+                }
+            }
+            val retained = if (composition.items.all { it.clock || it.style in used }) {
+                composition
+            } else {
+                composition.retain(used.keys)
+            }
+            FaceComposer.compose(ComposedFaces(clock, used, retained))
         }
     }
 }

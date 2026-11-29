@@ -224,6 +224,52 @@ class FaceComposerTest {
         assertEquals((stackClock.large as StackNode).children.size, (previewFace.large as StackNode).children.size)
     }
 
+    @Test
+    fun widgetResizeProducesExpectedDimensionsAndRoundTrips() {
+        val clock = load(CLOCK_DIR).first()
+        val widget = load(WIDGET_DIR).first()
+        val comp = Composition(gridCols = 4, gridRows = 4)
+            .add(4100, FacePlacement(0.5f, 0.7f, FaceAlign.CENTER), FacePlacement(0.5f, 0.5f, FaceAlign.CENTER))
+        val itemId = comp.items.last().id
+        val resizedComp = comp.resizeWidget(itemId, span = 2, rowSpan = 2)
+
+        val parts = ComposedFaces(clock, mapOf(4100 to widget), resizedComp)
+        val composed = FaceComposer.compose(parts)
+        val widgetNode = (composed.large as StackNode).children.last() as StackNode
+
+        val expectedW = com.drdisagree.xmorphclock.domain.model.FaceGrid.width(2)
+        val expectedH = com.drdisagree.xmorphclock.domain.model.FaceGrid.height(2)
+        assertEquals(expectedW, widgetNode.width ?: 0f, 1e-4f)
+        assertEquals(expectedH, widgetNode.height ?: 0f, 1e-4f)
+
+        val bgLayer = composed.layers.first { it.id.startsWith(FaceComposer.prefix(itemId)) && it.type == com.drdisagree.xmorphclock.domain.model.FaceLayerType.CARD }
+        assertEquals(expectedW / expectedH, bgLayer.aspect, 1e-3f)
+
+        val restored = FaceComposer.decompose(composed, parts)
+        assertEquals(widget, restored.widgets[4100])
+        assertEquals(2, restored.composition.item(itemId)?.span)
+        assertEquals(2, restored.composition.item(itemId)?.rowSpan)
+
+        val cardChild = widgetNode.children.first { it is LayerNode && it.id.endsWith("card") || (it is LayerNode && composed.layers.first { l -> l.id == it.id }.type == com.drdisagree.xmorphclock.domain.model.FaceLayerType.CARD) }
+        assertEquals(0f, cardChild.placement.x, 1e-5f)
+    }
+
+    @Test
+    fun customImageInnerLayerStaysCenteredInsideStack() {
+        val imageFace = CustomFaces.image(
+            name = "Photo",
+            image = com.drdisagree.xmorphclock.domain.model.FaceImage("img1", 1.0f),
+            targetSpan = 2,
+            targetRowSpan = 2
+        )
+        val largeStack = imageFace.large as StackNode
+        val smallStack = imageFace.small as StackNode
+        assertEquals(0f, largeStack.children.single().placement.x, 1e-5f)
+        assertEquals(0f, largeStack.children.single().placement.y, 1e-5f)
+        assertEquals(0f, smallStack.children.single().placement.x, 1e-5f)
+        assertEquals(0f, smallStack.children.single().placement.y, 1e-5f)
+    }
+
     private companion object {
         const val CLOCK_DIR = "src/main/assets/clock_faces"
         const val WEATHER_DIR = "src/main/assets/weather_faces"

@@ -31,6 +31,7 @@ object ClockFaceJsonMapper {
             small = root.optJSONObject("small")?.let { nodeOf(it) } ?: large,
             category = root.optString("category"),
             span = root.optInt("span", 1),
+            rowSpan = root.optInt("rowSpan", 1),
             id = root.optInt("id", -1),
             aodLarge = root.optJSONObject("aodLarge")?.let { nodeOf(it) },
             aodSmall = root.optJSONObject("aodSmall")?.let { nodeOf(it) }
@@ -43,6 +44,7 @@ object ClockFaceJsonMapper {
         .put("name", face.name)
         .apply { if (face.category.isNotEmpty()) put("category", face.category) }
         .apply { if (face.span != 1) put("span", face.span) }
+        .apply { if (face.rowSpan != 1) put("rowSpan", face.rowSpan) }
         .apply { if (face.id >= 0) put("id", face.id) }
         .apply {
             face.aodLarge?.let { put("aodLarge", it.toJson()) }
@@ -160,8 +162,10 @@ object ClockFaceJsonMapper {
         return List(children.length()) { nodeOf(children.getJSONObject(it)) }
     }
 
-    private fun JSONObject.optFloat(name: String, fallback: Float): Float =
-        optDouble(name, fallback.toDouble()).toFloat()
+    private fun JSONObject.optFloat(name: String, fallback: Float): Float {
+        val v = optDouble(name, fallback.toDouble()).toFloat()
+        return if (v.isFinite()) v else fallback
+    }
 
     private fun JSONObject.optIntOrNull(name: String): Int? =
         if (has(name)) optInt(name) else null

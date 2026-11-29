@@ -24,7 +24,7 @@ object ItemGrouping {
             name = name,
             layers = composed.layers.filter { FaceComposer.itemOf(it.id) in members }.map { layer ->
                 val owner = FaceComposer.itemOf(layer.id)
-                if (owner in groups) layer.copy(id = layer.id.removePrefix(FaceComposer.prefix(owner!!))) else layer
+                if (owner != null && owner in groups) layer.copy(id = layer.id.removePrefix(FaceComposer.prefix(owner))) else layer
             },
             large = large,
             small = small,

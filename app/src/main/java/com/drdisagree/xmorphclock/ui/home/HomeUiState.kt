@@ -36,17 +36,29 @@ data class HomeUiState(
     val activeShortcutSlot: ShortcutSlot = ShortcutSlot.LEFT,
     val sheetOpen: Boolean = false
 ) {
-    val clockPreset: FacePreset?
-        get() = faces[FaceKind.CLOCK].orEmpty().let { list -> list.firstOrNull { it.style == clockStyle } ?: list.firstOrNull() }
+    private val faceByStyle: Map<Int, ClockFace> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildMap {
+            faces.values.forEach { list ->
+                list.forEach { preset -> put(preset.style, preset.face) }
+            }
+        }
+    }
 
-    val gridWidgets: List<CompositionItem>
-        get() = WidgetGrids.gridItems(composition, ::faceOf)
+    val clockPreset: FacePreset? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        faces[FaceKind.CLOCK].orEmpty().let { list -> list.firstOrNull { it.style == clockStyle } ?: list.firstOrNull() }
+    }
 
-    val inlineWidgets: List<CompositionItem>
-        get() = WidgetGrids.inlineItems(composition, ::faceOf)
+    val gridWidgets: List<CompositionItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        WidgetGrids.gridItems(composition, ::faceOf)
+    }
 
-    val gridCellsUsed: Int
-        get() = WidgetGrids.usedGridCells(composition, ::faceOf)
+    val inlineWidgets: List<CompositionItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        WidgetGrids.inlineItems(composition, ::faceOf)
+    }
+
+    val gridCellsUsed: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        WidgetGrids.usedGridCells(composition, ::faceOf)
+    }
 
     val inlineCount: Int
         get() = inlineWidgets.size
@@ -79,7 +91,7 @@ data class HomeUiState(
 
     private fun library(kind: FaceKind): List<FacePreset> = faces[kind].orEmpty().filterNot { kind.isMine(it.style) }
 
-    fun faceOf(style: Int): ClockFace? = faces.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.style == style } }?.face
+    fun faceOf(style: Int): ClockFace? = faceByStyle[style]
 
     fun clockPlacement(itemState: ItemState): FacePlacement {
         composition.clockItem?.placement(itemState)?.let { return it }

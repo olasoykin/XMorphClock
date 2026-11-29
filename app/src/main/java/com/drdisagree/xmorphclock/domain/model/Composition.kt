@@ -29,8 +29,27 @@ data class Composition(
 
     fun withClock(): Composition = if (clockItem != null) this else copy(items = items + CompositionItem(id = nextId, clock = true), nextId = nextId + 1)
 
-    fun add(style: Int, large: FacePlacement?, small: FacePlacement?): Composition =
-        copy(items = items + CompositionItem(id = nextId, style = style, large = large, small = small), nextId = nextId + 1)
+    fun add(
+        style: Int,
+        large: FacePlacement?,
+        small: FacePlacement?,
+        span: Int? = null,
+        rowSpan: Int? = null
+    ): Composition =
+        copy(
+            items = items + CompositionItem(
+                id = nextId,
+                style = style,
+                large = large,
+                small = small,
+                span = span,
+                rowSpan = rowSpan
+            ),
+            nextId = nextId + 1
+        )
+
+    fun resizeWidget(id: Int, span: Int, rowSpan: Int): Composition =
+        copy(items = items.map { if (it.id == id && !it.clock) it.copy(span = span, rowSpan = rowSpan) else it })
 
     fun remove(id: Int): Composition = copy(items = items.filterNot { it.id == id })
 

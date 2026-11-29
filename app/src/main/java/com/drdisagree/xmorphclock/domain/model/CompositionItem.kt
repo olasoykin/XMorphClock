@@ -14,13 +14,16 @@ data class CompositionItem(
     val largeWidthStretch: Float = 1f,
     val largeHeightStretch: Float = 1f,
     val smallWidthStretch: Float = 1f,
-    val smallHeightStretch: Float = 1f
+    val smallHeightStretch: Float = 1f,
+    val span: Int? = null,
+    val rowSpan: Int? = null
 ) {
     val isDefault: Boolean
         get() = large == null && small == null && aodLarge == null && aodSmall == null &&
             hidden.isEmpty() && largeScale == 1f && smallScale == 1f &&
             largeWidthStretch == 1f && largeHeightStretch == 1f &&
-            smallWidthStretch == 1f && smallHeightStretch == 1f
+            smallWidthStretch == 1f && smallHeightStretch == 1f &&
+            span == null && rowSpan == null
 
     fun visible(state: ItemState): Boolean = state !in hidden
 

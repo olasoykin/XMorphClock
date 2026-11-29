@@ -76,7 +76,8 @@ object FaceComposer {
         val items = parts.composition.items
         if (items.size == 1 && items[0].clock && items[0].isDefault) return clock
         val entries = items.mapNotNull { item ->
-            val face = if (item.clock) clock else parts.widgets[item.style] ?: return@mapNotNull null
+            val rawFace = if (item.clock) clock else parts.widgets[item.style] ?: return@mapNotNull null
+            val face = if (item.clock) rawFace else resizedWidgetFace(item, rawFace)
             item to face
         }
         fun rename(item: CompositionItem, node: FaceNode): FaceNode = if (item.clock) node else ids(node) { prefix(item.id) + it }
@@ -103,6 +104,109 @@ object FaceComposer {
         )
     }
 
+    private fun resizedWidgetFace(item: CompositionItem, face: ClockFace): ClockFace {
+        val targetSpan = item.span?.coerceIn(1, com.drdisagree.xmorphclock.domain.model.FaceGrid.ROW_CELLS)
+        val targetRowSpan = item.rowSpan?.coerceIn(1, WidgetGrids.MAX_GRID_ROWS)
+        if (targetSpan == null && targetRowSpan == null) return face
+        val effectiveSpan = targetSpan ?: face.span.coerceIn(1, com.drdisagree.xmorphclock.domain.model.FaceGrid.ROW_CELLS)
+        val effectiveRowSpan = targetRowSpan ?: face.rowSpan.coerceIn(1, WidgetGrids.MAX_GRID_ROWS)
+        if (effectiveSpan == face.span && effectiveRowSpan == face.rowSpan &&
+            (face.large as? StackNode)?.width != null &&
+            (face.large as? StackNode)?.height != null
+        ) {
+            return face
+        }
+        val targetW = com.drdisagree.xmorphclock.domain.model.FaceGrid.width(effectiveSpan)
+        val targetH = com.drdisagree.xmorphclock.domain.model.FaceGrid.height(effectiveRowSpan)
+        val baseStack = face.large as? StackNode
+        val baseW = baseStack?.width ?: com.drdisagree.xmorphclock.domain.model.FaceGrid.width(face.span.coerceIn(1, com.drdisagree.xmorphclock.domain.model.FaceGrid.ROW_CELLS))
+        val baseH = baseStack?.height ?: com.drdisagree.xmorphclock.domain.model.FaceGrid.height(face.rowSpan.coerceIn(1, WidgetGrids.MAX_GRID_ROWS))
+
+        val layersById = face.layers.associateBy { it.id }
+        val bgIds = HashSet<String>()
+        if (baseStack != null) {
+            baseStack.children.forEach { child ->
+                if (child is LayerNode) {
+                    val layer = layersById[child.id]
+                    if (layer != null &&
+                        (layer.type == com.drdisagree.xmorphclock.domain.model.FaceLayerType.CARD ||
+                            layer.type == com.drdisagree.xmorphclock.domain.model.FaceLayerType.IMAGE) &&
+                        child.size >= baseW * 0.85f
+                    ) {
+                        bgIds.add(child.id)
+                    }
+                }
+            }
+        } else if (face.large is LayerNode && layersById[face.large.id]?.type == com.drdisagree.xmorphclock.domain.model.FaceLayerType.IMAGE) {
+            bgIds.add(face.large.id)
+        }
+
+        val scaleX = if (baseW > 0f) targetW / baseW else 1f
+        val scaleY = if (baseH > 0f) targetH / baseH else 1f
+        val contentScale = minOf(scaleX, scaleY)
+        val targetAspect = (targetW / targetH).coerceAtLeast(0.05f)
+
+        val updatedLayers = face.layers.map { layer ->
+            if (layer.id in bgIds) layer.copy(aspect = targetAspect) else layer
+        }
+
+        fun resizeNode(node: FaceNode): FaceNode {
+            if (node is StackNode && node.width != null) {
+                val nBaseW = node.width
+                val nBaseH = node.height ?: baseH
+                val nScaleX = if (nBaseW > 0f) targetW / nBaseW else 1f
+                val nScaleY = if (nBaseH > 0f) targetH / nBaseH else 1f
+                val nContentScale = minOf(nScaleX, nScaleY)
+                val nextChildren = node.children.map { child ->
+                    if (child is LayerNode && child.id in bgIds) {
+                        child.copy(
+                            size = targetW,
+                            placement = FacePlacement(0f, 0f, com.drdisagree.xmorphclock.domain.model.FaceAlign.CENTER)
+                        )
+                    } else {
+                        val scaledChild = FaceEditor.scaleNode(child, nContentScale)
+                        val maxX = (targetW * 0.45f).coerceAtLeast(0f)
+                        val maxY = (targetH * 0.45f).coerceAtLeast(0f)
+                        placed(
+                            scaledChild,
+                            scaledChild.placement.copy(
+                                x = (scaledChild.placement.x * nContentScale).coerceIn(-maxX, maxX),
+                                y = (scaledChild.placement.y * nContentScale).coerceIn(-maxY, maxY)
+                            )
+                        )
+                    }
+                }
+                return node.copy(width = targetW, height = targetH, children = nextChildren)
+            }
+            if (node is LayerNode && node.id in bgIds) {
+                return StackNode(
+                    width = targetW,
+                    height = targetH,
+                    children = listOf(node.copy(size = targetW, placement = FacePlacement(0f, 0f, com.drdisagree.xmorphclock.domain.model.FaceAlign.CENTER))),
+                    placement = node.placement
+                )
+            }
+            val scaledRoot = FaceEditor.scaleNode(node, contentScale)
+            return StackNode(
+                width = targetW,
+                height = targetH,
+                children = listOf(placed(scaledRoot, FacePlacement(0f, 0f, com.drdisagree.xmorphclock.domain.model.FaceAlign.CENTER))),
+                placement = node.placement
+            )
+        }
+
+        val resizedLarge = resizeNode(face.large)
+        return face.copy(
+            layers = updatedLayers,
+            large = resizedLarge,
+            small = resizedLarge,
+            aodLarge = face.aodLarge?.let(::resizeNode),
+            aodSmall = face.aodSmall?.let(::resizeNode),
+            span = effectiveSpan,
+            rowSpan = effectiveRowSpan
+        )
+    }
+
     fun decompose(face: ClockFace, parts: ComposedFaces): ComposedFaces {
         val items = parts.composition.items
         if (items.size == 1 && items[0].clock && items[0].isDefault) return parts.copy(clock = face)
@@ -114,15 +218,15 @@ object FaceComposer {
         }
         val clockItem = items.firstOrNull { it.clock }
         fun unscaled(node: FaceNode?, item: CompositionItem, state: ItemState): FaceNode? {
-            val scale = if (item.clock) item.scale(state) else item.largeScale
+            val scale = (if (item.clock) item.scale(state) else item.largeScale).takeIf { it.isFinite() && it > 0f } ?: 1f
             return node?.let { FaceEditor.scaleNode(it, 1f / scale) }
         }
         val clockLayers = face.layers.filter { isClockLayer(it.id) }
         fun restoreClockNode(actual: FaceNode?, original: FaceNode, item: CompositionItem, state: ItemState): FaceNode? {
             actual ?: return null
-            val scale = item.scale(state)
-            val wStretch = item.widthStretch(state)
-            val hStretch = item.heightStretch(state)
+            val scale = item.scale(state).takeIf { it.isFinite() && it > 0f } ?: 1f
+            val wStretch = item.widthStretch(state).takeIf { it.isFinite() && it > 0f } ?: 1f
+            val hStretch = item.heightStretch(state).takeIf { it.isFinite() && it > 0f } ?: 1f
             val expected = FaceEditor.stretchNode(
                 FaceEditor.scaleNode(original, scale),
                 parts.clock.layers,
@@ -156,8 +260,27 @@ object FaceComposer {
             val largeChild = unscaled(child(large, item), item, ItemState.LARGE)
             val smallChild = unscaled(child(small, item), item, ItemState.SMALL)
             if (largeChild == null && smallChild == null) return@forEach
+            val expectedResized = resizedWidgetFace(item, original)
+            val unprefixedLarge = largeChild?.let { placed(ids(it) { id -> id.removePrefix(prefix) }, expectedResized.large.placement) }
+            val rebuiltLayers = face.layers.filter { it.id.startsWith(prefix) }.map { it.copy(id = it.id.removePrefix(prefix)) }
+            if (item.span != null || item.rowSpan != null) {
+                if (unprefixedLarge == expectedResized.large) {
+                    val restoredLayers = rebuiltLayers.mapIndexed { idx, layer ->
+                        val exp = expectedResized.layers.getOrNull(idx)
+                        val orig = original.layers.getOrNull(idx)
+                        if (exp != null && orig != null && layer.aspect == exp.aspect) {
+                            layer.copy(aspect = orig.aspect)
+                        } else {
+                            layer
+                        }
+                    }
+                    widgets[item.style] = if (restoredLayers == original.layers) original else original.copy(layers = restoredLayers)
+                    restored += item.style
+                    return@forEach
+                }
+            }
             val rebuilt = original.copy(
-                layers = face.layers.filter { it.id.startsWith(prefix) }.map { it.copy(id = it.id.removePrefix(prefix)) },
+                layers = rebuiltLayers,
                 large = largeChild?.let { placed(ids(it) { id -> id.removePrefix(prefix) }, original.large.placement) } ?: original.large,
                 small = original.small
             )

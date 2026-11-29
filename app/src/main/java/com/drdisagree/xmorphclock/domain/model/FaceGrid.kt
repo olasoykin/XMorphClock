@@ -7,4 +7,6 @@ object FaceGrid {
     const val GAP = 0.0315f
 
     fun width(span: Int): Float = CELL * span + GAP * (span - 1)
+
+    fun height(rowSpan: Int): Float = CELL * rowSpan + GAP * (rowSpan - 1)
 }

@@ -641,4 +641,12 @@
     <string name="shortcut_home">Device controls</string>
     <string name="shortcut_mute">Mute</string>
     <string name="shortcut_video_camera">Video camera</string>
+    <string name="category_large">2×2</string>
+    <string name="category_photos">Images</string>
+    <string name="photo_widget_2x2">Photo 2×2</string>
+    <string name="photo_widget_1x2">Photo 1×2</string>
+    <string name="photo_widget_2x1">Photo 2×1</string>
+    <string name="photo_widget_1x1">Photo 1×1</string>
+    <string name="label_grid_size">Grid size</string>
+    <string name="widget_size_option" translatable="false">%1$d×%2$d</string>
 </resources>

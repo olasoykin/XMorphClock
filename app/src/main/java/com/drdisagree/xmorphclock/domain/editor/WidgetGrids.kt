@@ -16,11 +16,13 @@ import com.drdisagree.xmorphclock.domain.model.ItemState
 import com.drdisagree.xmorphclock.domain.model.LayerNode
 import com.drdisagree.xmorphclock.domain.model.RowNode
 import com.drdisagree.xmorphclock.domain.model.StackNode
+import com.drdisagree.xmorphclock.engine.FaceFont
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class LockTarget {
     CLOCK,
@@ -65,6 +67,26 @@ object WidgetGrids {
         val height: Float
     )
 
+    data class GridSlot(
+        val item: CompositionItem,
+        val col: Int,
+        val row: Int,
+        val span: Int,
+        val rowSpan: Int,
+        val width: Float,
+        val height: Float
+    )
+
+    data class GridPackResult(
+        val slots: List<GridSlot>,
+        val usedCols: Int,
+        val rowCount: Int,
+        val rowOffsets: FloatArray,
+        val rowHeights: FloatArray,
+        val totalWidth: Float,
+        val totalHeight: Float
+    )
+
     data class InlineRow(
         val items: List<CompositionItem>,
         val widths: List<Float>,
@@ -78,6 +100,28 @@ object WidgetGrids {
     fun spanOf(face: ClockFace): Int =
         if (zoneOf(face) == WidgetZone.INLINE_1X2) MAX_GRID_CELLS else face.span.coerceIn(1, MAX_GRID_CELLS)
 
+    fun spanOf(item: CompositionItem, face: ClockFace?): Int {
+        if (face != null && zoneOf(face) == WidgetZone.INLINE_1X2) return MAX_GRID_CELLS
+        val base = item.span ?: face?.span ?: 1
+        return base.coerceIn(1, MAX_GRID_CELLS)
+    }
+
+    fun rowSpanOf(face: ClockFace?): Int {
+        face ?: return 1
+        if (zoneOf(face) == WidgetZone.INLINE_1X2) return 1
+        if (face.rowSpan > 1) return face.rowSpan.coerceIn(1, MAX_GRID_ROWS)
+        val root = face.large as? StackNode
+        val h = root?.height ?: return 1
+        val approx = ((h + FaceGrid.GAP) / (FaceGrid.CELL + FaceGrid.GAP)).roundToInt()
+        return approx.coerceIn(1, MAX_GRID_ROWS)
+    }
+
+    fun rowSpanOf(item: CompositionItem, face: ClockFace?): Int {
+        if (face != null && zoneOf(face) == WidgetZone.INLINE_1X2) return 1
+        item.rowSpan?.let { return it.coerceIn(1, MAX_GRID_ROWS) }
+        return rowSpanOf(face)
+    }
+
     fun gridItems(composition: Composition, faceOf: (Int) -> ClockFace?): List<CompositionItem> =
         composition.items.filter { !it.clock && faceOf(it.style)?.let(::zoneOf) != WidgetZone.INLINE_1X2 }
 
@@ -85,52 +129,131 @@ object WidgetGrids {
         composition.items.filter { !it.clock && faceOf(it.style)?.let(::zoneOf) == WidgetZone.INLINE_1X2 }
 
     fun usedGridCells(composition: Composition, faceOf: (Int) -> ClockFace?): Int =
-        gridItems(composition, faceOf).sumOf { item -> faceOf(item.style)?.let(::spanOf) ?: 1 }
+        gridItems(composition, faceOf).sumOf { item ->
+            val f = faceOf(item.style)
+            spanOf(item, f) * rowSpanOf(item, f)
+        }
+
+    fun packGridSlots(
+        items: List<CompositionItem>,
+        cols: Int,
+        faceOf: (Int) -> ClockFace?
+    ): GridPackResult {
+        if (items.isEmpty()) {
+            return GridPackResult(emptyList(), 0, 0, FloatArray(0), FloatArray(0), 0f, 0f)
+        }
+        val effectiveCols = cols.coerceIn(1, MAX_GRID_COLS)
+        val gap = FaceGrid.GAP
+        val cell = FaceGrid.CELL
+        val occupied = ArrayList<BooleanArray>()
+        val slots = ArrayList<GridSlot>(items.size)
+
+        fun ensureRows(count: Int) {
+            while (occupied.size < count) {
+                occupied.add(BooleanArray(effectiveCols))
+            }
+        }
+
+        fun canPlaceAt(row: Int, col: Int, span: Int, rowSpan: Int): Boolean {
+            ensureRows(row + rowSpan)
+            for (r in row until row + rowSpan) {
+                for (c in col until col + span) {
+                    if (occupied[r][c]) return false
+                }
+            }
+            return true
+        }
+
+        fun occupy(row: Int, col: Int, span: Int, rowSpan: Int) {
+            ensureRows(row + rowSpan)
+            for (r in row until row + rowSpan) {
+                for (c in col until col + span) {
+                    occupied[r][c] = true
+                }
+            }
+        }
+
+        for (item in items) {
+            val face = faceOf(item.style)
+            val span = spanOf(item, face).coerceIn(1, effectiveCols)
+            val rowSpan = rowSpanOf(item, face).coerceIn(1, MAX_GRID_ROWS)
+            var placedRow = 0
+            var placedCol = 0
+            var found = false
+            var r = 0
+            while (!found) {
+                for (c in 0..(effectiveCols - span)) {
+                    if (canPlaceAt(r, c, span, rowSpan)) {
+                        placedRow = r
+                        placedCol = c
+                        found = true
+                        break
+                    }
+                }
+                if (!found) r++
+            }
+            occupy(placedRow, placedCol, span, rowSpan)
+            slots += GridSlot(
+                item = item,
+                col = placedCol,
+                row = placedRow,
+                span = span,
+                rowSpan = rowSpan,
+                width = FaceGrid.width(span),
+                height = heightOf(item, face)
+            )
+        }
+
+        val rowCount = slots.maxOf { it.row + it.rowSpan }.coerceAtLeast(1)
+        val rowHeights = FloatArray(rowCount) { cell }
+        slots.forEach { slot ->
+            if (slot.rowSpan == 1 && slot.height > rowHeights[slot.row]) {
+                rowHeights[slot.row] = slot.height
+            }
+        }
+        val rowOffsets = FloatArray(rowCount)
+        for (r in 1 until rowCount) {
+            rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + gap
+        }
+        val totalHeight = slots.maxOf { slot ->
+            rowOffsets[slot.row] + slot.height
+        }.coerceAtLeast(rowOffsets.last() + rowHeights.last())
+        val usedCols = slots.maxOf { it.col + it.span }.coerceIn(1, effectiveCols)
+        val totalWidth = if (slots.none { it.rowSpan > 1 }) {
+            slots.groupBy { it.row }.values.maxOf { rowSlots ->
+                rowSlots.sumOf { it.width.toDouble() }.toFloat() + gap * (rowSlots.size - 1)
+            }
+        } else {
+            FaceGrid.width(usedCols)
+        }
+        return GridPackResult(slots, usedCols, rowCount, rowOffsets, rowHeights, totalWidth, totalHeight)
+    }
 
     fun packGridRows(
         items: List<CompositionItem>,
         cols: Int,
         faceOf: (Int) -> ClockFace?
     ): List<GridRow> {
-        if (items.isEmpty()) return emptyList()
-        val effectiveCols = cols.coerceIn(1, MAX_GRID_COLS)
-        val cellW = FaceGrid.CELL
+        val packed = packGridSlots(items, cols, faceOf)
+        if (packed.slots.isEmpty()) return emptyList()
         val gap = FaceGrid.GAP
-        val rows = ArrayList<GridRow>()
-        var rowItems = ArrayList<CompositionItem>()
-        var rowWidths = ArrayList<Float>()
-        var rowCells = 0
-
-        fun flushRow() {
-            if (rowItems.isEmpty()) return
-            val w = rowWidths.sum() + gap * (rowItems.size - 1)
-            val h = rowItems.maxOf { heightOf(faceOf(it.style)) }.coerceAtLeast(cellW)
-            rows += GridRow(rowItems, rowWidths, w, h)
-            rowItems = ArrayList()
-            rowWidths = ArrayList()
-            rowCells = 0
+        return (0 until packed.rowCount).mapNotNull { r ->
+            val rowSlots = packed.slots.filter { it.row == r }.sortedBy { it.col }
+            if (rowSlots.isEmpty()) return@mapNotNull null
+            val widths = rowSlots.map { it.width }
+            val w = widths.sum() + gap * (rowSlots.size - 1)
+            val h = rowSlots.maxOf { it.height }.coerceAtLeast(FaceGrid.CELL)
+            GridRow(rowSlots.map { it.item }, widths, w, h)
         }
-
-        for (item in items) {
-            val span = (faceOf(item.style)?.let(::spanOf) ?: 1).coerceIn(1, effectiveCols)
-            if (rowItems.isNotEmpty() && rowCells + span > effectiveCols) {
-                flushRow()
-            }
-            rowItems += item
-            rowWidths += FaceGrid.width(span)
-            rowCells += span
-        }
-        flushRow()
-        return rows
     }
 
     fun minColsForGrid(composition: Composition, faceOf: (Int) -> ClockFace?): Int {
         val items = gridItems(composition, faceOf)
         if (items.isEmpty()) return 1
-        val maxSpan = items.maxOf { faceOf(it.style)?.let(::spanOf) ?: 1 }.coerceIn(1, MAX_GRID_COLS)
+        val maxSpan = items.maxOf { spanOf(it, faceOf(it.style)) }.coerceIn(1, MAX_GRID_COLS)
         val rowsAllowed = composition.gridRows.coerceIn(1, MAX_GRID_ROWS)
         for (cols in maxSpan..MAX_GRID_COLS) {
-            if (packGridRows(items, cols, faceOf).size <= rowsAllowed) return cols
+            if (packGridSlots(items, cols, faceOf).rowCount <= rowsAllowed) return cols
         }
         return MAX_GRID_COLS
     }
@@ -138,7 +261,7 @@ object WidgetGrids {
     fun minRowsForGrid(composition: Composition, cols: Int, faceOf: (Int) -> ClockFace?): Int {
         val items = gridItems(composition, faceOf)
         if (items.isEmpty()) return 1
-        return packGridRows(items, cols.coerceIn(1, MAX_GRID_COLS), faceOf).size.coerceIn(1, MAX_GRID_ROWS)
+        return packGridSlots(items, cols.coerceIn(1, MAX_GRID_COLS), faceOf).rowCount.coerceIn(1, MAX_GRID_ROWS)
     }
 
     fun reservedGridHeight(
@@ -151,11 +274,11 @@ object WidgetGrids {
         val items = gridItems(composition, faceOf)
         if (items.isEmpty()) return 0f
         val gap = FaceGrid.GAP
-        val packed = packGridRows(items, cols.coerceIn(1, MAX_GRID_COLS), faceOf)
-        val packedH = packed.sumOf { it.height.toDouble() }.toFloat() + gap * (packed.size - 1).coerceAtLeast(0)
+        val packed = packGridSlots(items, cols.coerceIn(1, MAX_GRID_COLS), faceOf)
+        val packedH = packed.totalHeight
         if (!reserveEmptyRows) return packedH
-        val targetRows = rows.coerceIn(packed.size.coerceAtLeast(1), MAX_GRID_ROWS)
-        val extraRows = (targetRows - packed.size).coerceAtLeast(0)
+        val targetRows = rows.coerceIn(packed.rowCount.coerceAtLeast(1), MAX_GRID_ROWS)
+        val extraRows = (targetRows - packed.rowCount).coerceAtLeast(0)
         if (extraRows == 0) return packedH
         return packedH + extraRows * (FaceGrid.CELL + gap)
     }
@@ -254,18 +377,18 @@ object WidgetGrids {
         val avail = (maxBottom - minY - clockReserve - inlineReserve - sideSafety).coerceAtLeast(0f)
 
         val items = gridItems(composition, faceOf)
-        val packed = packGridRows(items, effectiveCols, faceOf)
+        val packed = packGridSlots(items, effectiveCols, faceOf)
         val gap = FaceGrid.GAP
         val step = FaceGrid.CELL + gap
-        if (packed.isEmpty()) {
+        if (packed.slots.isEmpty()) {
             return ((avail + gap + EPS) / step).toInt().coerceIn(1, MAX_GRID_ROWS)
         }
-        val packedH = packed.sumOf { it.height.toDouble() }.toFloat() + gap * (packed.size - 1).coerceAtLeast(0)
+        val packedH = packed.totalHeight
         if (avail + EPS < packedH) {
-            return ((avail + gap + EPS) / step).toInt().coerceIn(0, (packed.size - 1).coerceAtLeast(0))
+            return ((avail + gap + EPS) / step).toInt().coerceIn(0, (packed.rowCount - 1).coerceAtLeast(0))
         }
         val extraFit = ((avail + EPS - packedH) / step).toInt().coerceAtLeast(0)
-        return (packed.size + extraFit).coerceIn(1, MAX_GRID_ROWS)
+        return (packed.rowCount + extraFit).coerceIn(1, MAX_GRID_ROWS)
     }
 
     fun maxFittingGridRows(
@@ -328,7 +451,7 @@ object WidgetGrids {
         fun flushRow() {
             if (rowItems.isEmpty()) return
             val totalW = rowWidths.sum() + INLINE_ITEM_GAP * (rowItems.size - 1)
-            val rowH = rowItems.maxOf { heightOf(faceOf(it.style)) }.coerceAtLeast(INLINE_HEIGHT)
+            val rowH = rowItems.maxOf { heightOf(it, faceOf(it.style)) }.coerceAtLeast(INLINE_HEIGHT)
             rows += InlineRow(rowItems, rowWidths, totalW, rowH)
             rowItems = ArrayList()
             rowWidths = ArrayList()
@@ -434,6 +557,311 @@ object WidgetGrids {
         return maxOf(rawFit, minRowsForInline(composition, faceOf, measuredWidths))
     }
 
+    fun resizeGridWidget(
+        composition: Composition,
+        itemId: Int,
+        span: Int,
+        rowSpan: Int,
+        faceOf: (Int) -> ClockFace?,
+        clockFace: ClockFace?,
+        largeClockBounds: ItemBounds? = null,
+        smallClockBounds: ItemBounds? = null,
+        largeMinY: Float = MIN_TOP,
+        smallMinY: Float = MIN_TOP,
+        largeMaxY: Float = DEFAULT_BOTTOM,
+        smallMaxY: Float = DEFAULT_BOTTOM,
+        measuredInlineWidths: Map<Int, Float> = emptyMap(),
+        largeClockBottomFallback: Float = largeClockBounds?.bottom ?: 0.45f,
+        smallClockBottomFallback: Float = smallClockBounds?.bottom ?: 0.25f
+    ): Composition? {
+        val targetItem = composition.item(itemId) ?: return null
+        if (targetItem.clock) return null
+        val face = faceOf(targetItem.style) ?: return null
+        if (zoneOf(face) != WidgetZone.GRID_1X4) return null
+
+        val nextSpan = span.coerceIn(1, MAX_GRID_COLS)
+        val nextRowSpan = rowSpan.coerceIn(1, MAX_GRID_ROWS)
+        val curSpan = spanOf(targetItem, face)
+        val curRowSpan = rowSpanOf(targetItem, face)
+        if (nextSpan == curSpan && nextRowSpan == curRowSpan) return composition
+
+        val simulated = composition.resizeWidget(itemId, nextSpan, nextRowSpan)
+        val simGridItems = gridItems(simulated, faceOf)
+        val maxItemSpan = simGridItems.maxOfOrNull { spanOf(it, faceOf(it.style)) } ?: 1
+        val curCols = simulated.gridCols.coerceIn(1, MAX_GRID_COLS)
+        val curRows = simulated.gridRows.coerceIn(1, MAX_GRID_ROWS)
+
+        val shrinking = nextSpan < curSpan || nextRowSpan < curRowSpan
+        var bestGrid: Pair<Int, Int>? = null
+        val curPacked = packGridSlots(simGridItems, curCols, faceOf)
+        if (!shrinking && maxItemSpan <= curCols && curPacked.rowCount <= curRows) {
+            val fitLarge = layoutWithReservedGridSize(
+                composition = simulated,
+                cols = curCols,
+                rows = curRows,
+                itemState = ItemState.LARGE,
+                faceOf = faceOf,
+                clockBounds = largeClockBounds,
+                clockFace = clockFace,
+                minY = largeMinY,
+                maxY = largeMaxY,
+                measuredInlineWidths = measuredInlineWidths,
+                clockBottomFallback = largeClockBottomFallback
+            )
+            val fitSmall = if (fitLarge != null) {
+                layoutWithReservedGridSize(
+                    composition = fitLarge,
+                    cols = curCols,
+                    rows = curRows,
+                    itemState = ItemState.SMALL,
+                    faceOf = faceOf,
+                    clockBounds = smallClockBounds,
+                    clockFace = clockFace,
+                    minY = smallMinY,
+                    maxY = smallMaxY,
+                    measuredInlineWidths = measuredInlineWidths,
+                    clockBottomFallback = smallClockBottomFallback
+                )
+            } else null
+            if (fitSmall != null) bestGrid = curCols to curRows
+        }
+        if (bestGrid == null) {
+            val startCol = maxOf(curCols, maxItemSpan)
+            for (cols in startCol..MAX_GRID_COLS) {
+                val packed = packGridSlots(simGridItems, cols, faceOf)
+                val targetCols = cols
+                val targetRows = if (shrinking) packed.rowCount else maxOf(curRows, packed.rowCount)
+                if (targetRows > MAX_GRID_ROWS) continue
+                val fitLarge = layoutWithReservedGridSize(
+                    composition = simulated,
+                    cols = targetCols,
+                    rows = targetRows,
+                    itemState = ItemState.LARGE,
+                    faceOf = faceOf,
+                    clockBounds = largeClockBounds,
+                    clockFace = clockFace,
+                    minY = largeMinY,
+                    maxY = largeMaxY,
+                    measuredInlineWidths = measuredInlineWidths,
+                    clockBottomFallback = largeClockBottomFallback
+                )
+                val fitSmall = if (fitLarge != null) {
+                    layoutWithReservedGridSize(
+                        composition = fitLarge,
+                        cols = targetCols,
+                        rows = targetRows,
+                        itemState = ItemState.SMALL,
+                        faceOf = faceOf,
+                        clockBounds = smallClockBounds,
+                        clockFace = clockFace,
+                        minY = smallMinY,
+                        maxY = smallMaxY,
+                        measuredInlineWidths = measuredInlineWidths,
+                        clockBottomFallback = smallClockBottomFallback
+                    )
+                } else null
+                if (fitSmall != null) {
+                    if (bestGrid == null || targetRows < bestGrid.second || (targetRows == bestGrid.second && targetCols < bestGrid.first)) {
+                        bestGrid = targetCols to targetRows
+                    }
+                }
+            }
+        }
+        val resolvedGrid = bestGrid ?: run {
+            // Allow clock auto-scaling fallback ONLY if the final result passes strict collision and bounds checks
+            val startCol = maxOf(curCols, maxItemSpan)
+            var candidateComp: Composition? = null
+            for (cols in startCol..MAX_GRID_COLS) {
+                val packed = packGridSlots(simGridItems, cols, faceOf)
+                val rows = packed.rowCount
+                if (rows > MAX_GRID_ROWS || packed.totalWidth > 1f - EDGE * 2f + EPS) continue
+                val candidate = simulated.copy(gridCols = cols, gridRows = rows)
+                val fitted = if (clockFace != null) {
+                    fitClockScaleForComposition(
+                        composition = candidate,
+                        clockFace = clockFace,
+                        faceOf = faceOf,
+                        largeMaxY = largeMaxY,
+                        smallMaxY = smallMaxY,
+                        largeClockBounds = largeClockBounds,
+                        smallClockBounds = smallClockBounds,
+                        measuredInlineWidths = measuredInlineWidths,
+                        largeMinY = largeMinY,
+                        smallMinY = smallMinY
+                    ).let { scaled ->
+                        reconcileWidgetsForClock(
+                            composition = scaled,
+                            clockFace = clockFace,
+                            faceOf = faceOf,
+                            largeMaxY = largeMaxY,
+                            smallMaxY = smallMaxY,
+                            measuredInlineWidths = measuredInlineWidths,
+                            largeMinY = largeMinY,
+                            smallMinY = smallMinY
+                        )
+                    }
+                } else null
+                if (fitted != null &&
+                    clockFace != null &&
+                    !hasAnyCollision(fitted, clockFace, faceOf, ItemState.LARGE, largeMaxY, measuredInlineWidths = measuredInlineWidths, minY = largeMinY) &&
+                    !hasAnyCollision(fitted, clockFace, faceOf, ItemState.SMALL, smallMaxY, measuredInlineWidths = measuredInlineWidths, minY = smallMinY) &&
+                    !hasReservedLayoutCollision(fitted, ItemState.LARGE, faceOf, estimateClockBounds(clockFace, fitted.clockItem, ItemState.LARGE), largeMaxY, measuredInlineWidths, largeMinY) &&
+                    !hasReservedLayoutCollision(fitted, ItemState.SMALL, faceOf, estimateClockBounds(clockFace, fitted.clockItem, ItemState.SMALL), smallMaxY, measuredInlineWidths, smallMinY)
+                ) {
+                    candidateComp = fitted
+                    break
+                }
+            }
+            return candidateComp
+        }
+
+        var next = simulated.copy(gridCols = resolvedGrid.first, gridRows = resolvedGrid.second)
+        val (clearedLarge, effLargeClock) = ensureClockClearanceForWidgets(
+            composition = next,
+            itemState = ItemState.LARGE,
+            faceOf = faceOf,
+            clockBounds = largeClockBounds,
+            maxY = largeMaxY,
+            measuredInlineWidths = measuredInlineWidths,
+            clockFace = clockFace,
+            minY = largeMinY,
+            reserveEmptyRows = true
+        )
+        next = clearedLarge
+        val (clearedSmall, effSmallClock) = ensureClockClearanceForWidgets(
+            composition = next,
+            itemState = ItemState.SMALL,
+            faceOf = faceOf,
+            clockBounds = smallClockBounds,
+            maxY = smallMaxY,
+            measuredInlineWidths = measuredInlineWidths,
+            clockFace = clockFace,
+            minY = smallMinY,
+            reserveEmptyRows = true
+        )
+        next = clearedSmall
+        val effLargeBottom = effLargeClock?.bottom ?: largeClockBottomFallback
+        val effSmallBottom = effSmallClock?.bottom ?: smallClockBottomFallback
+        next = layoutZone(
+            composition = next,
+            zone = WidgetZone.GRID_1X4,
+            itemState = ItemState.LARGE,
+            faceOf = faceOf,
+            clockBottomY = effLargeBottom,
+            maxY = largeMaxY,
+            centerHorizontally = next.gridDocked,
+            clockBounds = effLargeClock,
+            widgetsAbove = next.widgetsAbove,
+            measuredInlineWidths = measuredInlineWidths,
+            preserveExistingSide = true,
+            minY = largeMinY,
+            reserveEmptyRows = true
+        )
+        next = layoutZone(
+            composition = next,
+            zone = WidgetZone.GRID_1X4,
+            itemState = ItemState.SMALL,
+            faceOf = faceOf,
+            clockBottomY = effSmallBottom,
+            maxY = smallMaxY,
+            centerHorizontally = next.gridDocked,
+            clockBounds = effSmallClock,
+            widgetsAbove = next.widgetsAbove,
+            measuredInlineWidths = measuredInlineWidths,
+            preserveExistingSide = true,
+            minY = smallMinY,
+            reserveEmptyRows = true
+        )
+        if (inlineItems(next, faceOf).isNotEmpty()) {
+            next = layoutZone(
+                composition = next,
+                zone = WidgetZone.INLINE_1X2,
+                itemState = ItemState.LARGE,
+                faceOf = faceOf,
+                clockBottomY = effLargeBottom,
+                maxY = largeMaxY,
+                centerHorizontally = next.inlineDocked,
+                clockBounds = effLargeClock,
+                widgetsAbove = next.widgetsAbove,
+                measuredInlineWidths = measuredInlineWidths,
+                preserveExistingSide = true,
+                minY = largeMinY,
+                reserveEmptyRows = true
+            )
+            next = layoutZone(
+                composition = next,
+                zone = WidgetZone.INLINE_1X2,
+                itemState = ItemState.SMALL,
+                faceOf = faceOf,
+                clockBottomY = effSmallBottom,
+                maxY = smallMaxY,
+                centerHorizontally = next.inlineDocked,
+                clockBounds = effSmallClock,
+                widgetsAbove = next.widgetsAbove,
+                measuredInlineWidths = measuredInlineWidths,
+                preserveExistingSide = true,
+                minY = smallMinY,
+                reserveEmptyRows = true
+            )
+        }
+        if (clockFace != null && (
+                hasAnyCollision(
+                    composition = next,
+                    clockFace = clockFace,
+                    faceOf = faceOf,
+                    itemState = ItemState.LARGE,
+                    maxY = largeMaxY,
+                    measuredInlineWidths = measuredInlineWidths,
+                    minY = largeMinY
+                ) || hasAnyCollision(
+                    composition = next,
+                    clockFace = clockFace,
+                    faceOf = faceOf,
+                    itemState = ItemState.SMALL,
+                    maxY = smallMaxY,
+                    measuredInlineWidths = measuredInlineWidths,
+                    minY = smallMinY
+                )
+            )
+        ) {
+            next = fitClockScaleForComposition(
+                composition = next,
+                clockFace = clockFace,
+                faceOf = faceOf,
+                largeMaxY = largeMaxY,
+                smallMaxY = smallMaxY,
+                largeClockBounds = largeClockBounds,
+                smallClockBounds = smallClockBounds,
+                measuredInlineWidths = measuredInlineWidths,
+                largeMinY = largeMinY,
+                smallMinY = smallMinY
+            )
+            next = reconcileWidgetsForClock(
+                composition = next,
+                clockFace = clockFace,
+                faceOf = faceOf,
+                largeMaxY = largeMaxY,
+                smallMaxY = smallMaxY,
+                measuredInlineWidths = measuredInlineWidths,
+                largeMinY = largeMinY,
+                smallMinY = smallMinY
+            )
+            if (hasAnyCollision(next, clockFace, faceOf, ItemState.LARGE, largeMaxY, measuredInlineWidths = measuredInlineWidths, minY = largeMinY) ||
+                hasAnyCollision(next, clockFace, faceOf, ItemState.SMALL, smallMaxY, measuredInlineWidths = measuredInlineWidths, minY = smallMinY)
+            ) {
+                return null
+            }
+        }
+        val finalLargeClock = effLargeClock ?: clockFace?.let { estimateClockBounds(it, next.clockItem, ItemState.LARGE) }
+        val finalSmallClock = effSmallClock ?: clockFace?.let { estimateClockBounds(it, next.clockItem, ItemState.SMALL) }
+        if (hasReservedLayoutCollision(next, ItemState.LARGE, faceOf, finalLargeClock, largeMaxY, measuredInlineWidths, largeMinY) ||
+            hasReservedLayoutCollision(next, ItemState.SMALL, faceOf, finalSmallClock, smallMaxY, measuredInlineWidths, smallMinY)
+        ) {
+            return null
+        }
+        return next
+    }
+
     fun canAdd(
         composition: Composition,
         face: ClockFace,
@@ -443,38 +871,46 @@ object WidgetGrids {
         clockBounds: ItemBounds? = null,
         clockFace: ClockFace? = null,
         itemState: ItemState = ItemState.LARGE,
-        minY: Float = MIN_TOP
+        minY: Float = MIN_TOP,
+        allowEmptyRowMatch: Boolean = false
     ): Boolean = when (zoneOf(face)) {
         WidgetZone.GRID_1X4 -> {
             val cols = composition.gridCols.coerceIn(1, MAX_GRID_COLS)
             val rows = composition.gridRows.coerceIn(1, MAX_GRID_ROWS)
             val itemSpan = spanOf(face)
-            if (itemSpan > cols) {
+            val itemRowSpan = rowSpanOf(face)
+            val existing = gridItems(composition, faceOf)
+            val effectiveRows = if (allowEmptyRowMatch && existing.isEmpty()) maxOf(rows, itemRowSpan) else rows
+            if (itemSpan > cols || itemRowSpan > effectiveRows || effectiveRows > MAX_GRID_ROWS) {
                 false
             } else {
-                val existing = gridItems(composition, faceOf)
                 val dummyStyle = Int.MIN_VALUE
-                val simulated = existing + CompositionItem(id = Int.MIN_VALUE, style = dummyStyle)
-                val packed = packGridRows(simulated, cols) { style ->
+                val dummyItem = CompositionItem(id = Int.MIN_VALUE, style = dummyStyle)
+                val simulated = existing + dummyItem
+                val packed = packGridSlots(simulated, cols) { style ->
                     if (style == dummyStyle) face else faceOf(style)
                 }
-                val fitsMaxRows = if (packed.size <= 1) {
-                    true
+                if (packed.totalWidth > 1f - EDGE * 2f + EPS) {
+                    false
                 } else {
-                    val rawFit = rawFittingGridRows(
-                        composition = composition,
-                        faceOf = faceOf,
-                        maxY = maxY,
-                        clockBounds = clockBounds,
-                        clockFace = clockFace,
-                        itemState = itemState,
-                        measuredInlineWidths = measuredInlineWidths,
-                        minY = minY,
-                        cols = cols
-                    )
-                    packed.size <= rawFit
+                    val fitsMaxRows = if (packed.rowCount <= 1) {
+                        true
+                    } else {
+                        val rawFit = rawFittingGridRows(
+                            composition = composition,
+                            faceOf = faceOf,
+                            maxY = maxY,
+                            clockBounds = clockBounds,
+                            clockFace = clockFace,
+                            itemState = itemState,
+                            measuredInlineWidths = measuredInlineWidths,
+                            minY = minY,
+                            cols = cols
+                        )
+                        packed.rowCount <= rawFit
+                    }
+                    fitsMaxRows && packed.rowCount <= effectiveRows && usedGridCells(composition, faceOf) + itemSpan * itemRowSpan <= cols * effectiveRows
                 }
-                fitsMaxRows && packed.size <= rows && usedGridCells(composition, faceOf) + itemSpan <= cols * rows
             }
         }
 
@@ -540,15 +976,15 @@ object WidgetGrids {
             WidgetZone.GRID_1X4 -> {
                 val items = gridItems(composition, faceOf)
                 if (items.isEmpty()) return composition
-                val rows = packGridRows(items, composition.gridCols, faceOf)
-                val packedH = rows.sumOf { it.height.toDouble() }.toFloat() + gap * (rows.size - 1).coerceAtLeast(0)
+                val packed = packGridSlots(items, composition.gridCols, faceOf)
+                val packedH = packed.totalHeight
                 val reservedH = if (reserveEmptyRows) {
                     reservedGridHeight(composition, faceOf, composition.gridCols, composition.gridRows, reserveEmptyRows = true)
                 } else {
                     packedH
                 }
                 val extraH = (reservedH - packedH).coerceAtLeast(0f)
-                val maxRowW = rows.maxOf { it.width }
+                val maxRowW = packed.totalWidth
 
                 val existingBoxes = items.mapNotNull { widgetBoundsOf(it, itemState, faceOf) }
                 val existingCenterY = if (existingBoxes.isNotEmpty()) {
@@ -585,6 +1021,7 @@ object WidgetGrids {
                 } else {
                     defaultBoxTop
                 }
+                val clampedCenterX = clampCenterX(desiredCenterX, maxRowW)
                 val boxTop = findZoneY(
                     desiredTop = desiredBoxTop,
                     rowHeight = reservedH,
@@ -606,18 +1043,36 @@ object WidgetGrids {
                     },
                     preferBelow = if (overrideCenter == null) !effectiveAbove else null
                 )
-                val topY = if (effectiveAbove) boxTop + extraH else boxTop
+                val topY = (if (effectiveAbove) boxTop + extraH else boxTop)
+                    .coerceIn(minY, (maxBottom - packedH).coerceAtLeast(minY))
 
                 val placements = HashMap<Int, FacePlacement>(items.size)
-                var rowY = topY
-                rows.forEach { row ->
-                    var cursor = centerX - row.width / 2f
-                    row.items.forEachIndexed { idx, item ->
-                        val w = row.widths[idx]
-                        placements[item.id] = FacePlacement(x = cursor + w / 2f, y = rowY, anchor = FaceAlign.CENTER)
-                        cursor += w + gap
+                val hasMultiRow = packed.slots.any { it.rowSpan > 1 }
+                if (!hasMultiRow) {
+                    val byRow = packed.slots.groupBy { it.row }
+                    for (r in 0 until packed.rowCount) {
+                        val rowSlots = byRow[r]?.sortedBy { it.col } ?: continue
+                        val rowW = rowSlots.sumOf { it.width.toDouble() }.toFloat() + gap * (rowSlots.size - 1)
+                        var cursor = clampCenterX(clampedCenterX, rowW) - rowW / 2f
+                        val y = (topY + packed.rowOffsets[r])
+                            .coerceIn(minY, (maxBottom - packed.rowHeights[r]).coerceAtLeast(minY))
+                        rowSlots.forEach { slot ->
+                            val x = clampCenterX(cursor + slot.width / 2f, slot.width)
+                            val itemY = y.coerceIn(minY, (maxBottom - slot.height).coerceAtLeast(minY))
+                            placements[slot.item.id] = FacePlacement(x = x, y = itemY, anchor = FaceAlign.CENTER)
+                            cursor += slot.width + gap
+                        }
                     }
-                    rowY += row.height + gap
+                } else {
+                    val gridLeft = clampedCenterX - maxRowW / 2f
+                    val colStep = FaceGrid.CELL + gap
+                    packed.slots.forEach { slot ->
+                        val itemLeft = gridLeft + slot.col * colStep
+                        val x = clampCenterX(itemLeft + slot.width / 2f, slot.width)
+                        val itemY = (topY + packed.rowOffsets[slot.row])
+                            .coerceIn(minY, (maxBottom - slot.height).coerceAtLeast(minY))
+                        placements[slot.item.id] = FacePlacement(x = x, y = itemY, anchor = FaceAlign.CENTER)
+                    }
                 }
                 applyZonePlacements(composition, itemState, placements)
             }
@@ -695,17 +1150,20 @@ object WidgetGrids {
                     },
                     preferBelow = if (overrideCenter == null) !effectiveAbove else null
                 )
-                val topY = if (effectiveAbove) boxTop + extraH else boxTop
+                val topY = (if (effectiveAbove) boxTop + extraH else boxTop)
+                    .coerceIn(minY, (maxBottom - packedH).coerceAtLeast(minY))
 
                 val desiredCenterX = if (overrideCenter != null) overrideCenter.x else if (centerHorizontally) 0.5f else (existingOrigin?.x ?: 0.5f)
                 val centerX = clampCenterX(desiredCenterX, maxRowW)
                 val placements = HashMap<Int, FacePlacement>(items.size)
                 var rowY = topY
                 rows.forEach { row ->
-                    var cursor = centerX - row.totalWidth / 2f
+                    val clampedRowY = rowY.coerceIn(minY, (maxBottom - row.height).coerceAtLeast(minY))
+                    var cursor = clampCenterX(centerX, row.totalWidth) - row.totalWidth / 2f
                     row.items.forEachIndexed { idx, item ->
                         val w = row.widths[idx]
-                        placements[item.id] = FacePlacement(x = cursor + w / 2f, y = rowY, anchor = FaceAlign.CENTER)
+                        val x = clampCenterX(cursor + w / 2f, w)
+                        placements[item.id] = FacePlacement(x = x, y = clampedRowY, anchor = FaceAlign.CENTER)
                         cursor += w + INLINE_ITEM_GAP
                     }
                     rowY += row.height + gap
@@ -720,26 +1178,33 @@ object WidgetGrids {
         itemState: ItemState,
         faceOf: (Int) -> ClockFace?,
         measuredInlineWidths: Map<Int, Float> = emptyMap(),
-        centerHorizontally: Boolean = false
+        centerHorizontally: Boolean = false,
+        minY: Float = MIN_TOP,
+        maxY: Float = DEFAULT_BOTTOM
     ): Composition {
         val items = inlineItems(composition, faceOf)
         if (items.isEmpty()) return composition
         val rows = packInlineRows(items, faceOf, measuredInlineWidths)
         val existingBoxes = items.mapNotNull { widgetBoundsOf(it, itemState, faceOf, measuredInlineWidths) }
-        val baseTopY = existingBoxes.minOfOrNull { it.top } ?: return composition
+        val rawBaseTopY = existingBoxes.minOfOrNull { it.top } ?: return composition
         val existingCenterX = if (existingBoxes.isNotEmpty()) {
             (existingBoxes.minOf { it.left } + existingBoxes.maxOf { it.right }) / 2f
         } else 0.5f
         val maxRowW = rows.maxOf { it.totalWidth }
         val centerX = clampCenterX(if (centerHorizontally) 0.5f else existingCenterX, maxRowW)
         val gap = FaceGrid.GAP
+        val totalH = rows.sumOf { it.height.toDouble() }.toFloat() + gap * (rows.size - 1).coerceAtLeast(0)
+        val maxBottom = (maxY - EDGE).coerceAtLeast(minY + 0.1f)
+        val baseTopY = rawBaseTopY.coerceIn(minY, (maxBottom - totalH).coerceAtLeast(minY))
         val placements = HashMap<Int, FacePlacement>(items.size)
         var rowY = baseTopY
         rows.forEach { row ->
-            var cursor = centerX - row.totalWidth / 2f
+            val clampedRowY = rowY.coerceIn(minY, (maxBottom - row.height).coerceAtLeast(minY))
+            var cursor = clampCenterX(centerX, row.totalWidth) - row.totalWidth / 2f
             row.items.forEachIndexed { idx, item ->
                 val w = row.widths[idx]
-                placements[item.id] = FacePlacement(x = cursor + w / 2f, y = rowY, anchor = FaceAlign.CENTER)
+                val x = clampCenterX(cursor + w / 2f, w)
+                placements[item.id] = FacePlacement(x = x, y = clampedRowY, anchor = FaceAlign.CENTER)
                 cursor += w + INLINE_ITEM_GAP
             }
             rowY += row.height + gap
@@ -849,7 +1314,7 @@ object WidgetGrids {
             val spaceAbove = clock.top - minY - zoneGap
             if (spaceAbove < totalH) {
                 val neededShift = totalH - spaceAbove
-                val maxAllowedShift = (maxBottom - clock.bottom - 0.02f).coerceAtLeast(0f)
+                val maxAllowedShift = (maxBottom - clock.bottom).coerceAtLeast(0f)
                 neededShift.coerceIn(0f, maxAllowedShift)
             } else 0f
         } else {
@@ -889,8 +1354,8 @@ object WidgetGrids {
         val inline = inlineItems(composition, faceOf)
 
         if (grid.isNotEmpty()) {
-            val packed = packGridRows(grid, nextCols, faceOf)
-            val maxRowW = maxOf(FaceGrid.width(nextCols), packed.maxOfOrNull { it.width } ?: 0f)
+            val packed = packGridSlots(grid, nextCols, faceOf)
+            val maxRowW = maxOf(FaceGrid.width(nextCols), packed.totalWidth)
             if (maxRowW > 1f - EDGE * 2f + EPS) return null
         }
 
@@ -1223,11 +1688,9 @@ object WidgetGrids {
         val inline = inlineItems(result, faceOf)
         val gap = FaceGrid.GAP
         val zoneGap = GRID_GAP
-        val gridRows = packGridRows(grid, result.gridCols, faceOf)
+        val gridPacked = packGridSlots(grid, result.gridCols, faceOf)
         val inlineRows = packInlineRows(inline, faceOf, measuredInlineWidths)
-        val rowHGrid = if (gridRows.isEmpty()) 0f else {
-            gridRows.sumOf { it.height.toDouble() }.toFloat() + gap * (gridRows.size - 1).coerceAtLeast(0)
-        }
+        val rowHGrid = gridPacked.totalHeight
         val rowHInline = if (inlineRows.isEmpty()) 0f else {
             inlineRows.sumOf { it.height.toDouble() }.toFloat() + gap * (inlineRows.size - 1).coerceAtLeast(0)
         }
@@ -1666,10 +2129,12 @@ object WidgetGrids {
         val root = face.large as? StackNode
         val w = if (zoneOf(face) == WidgetZone.INLINE_1X2) {
             estimateInlineWidth(item, faceOf, measuredInlineWidths)
+        } else if (item.span != null) {
+            FaceGrid.width(spanOf(item, face))
         } else {
-            root?.width ?: FaceGrid.width(spanOf(face))
+            root?.width ?: FaceGrid.width(spanOf(item, face))
         }
-        val h = heightOf(face)
+        val h = heightOf(item, face)
         return ItemBounds.of(placement, w, h)
     }
 
@@ -1694,11 +2159,9 @@ object WidgetGrids {
         val inline = inlineItems(composition, faceOf)
         if (grid.isEmpty() && inline.isEmpty()) return result.copy(widgetsAbove = widgetsAbove)
 
-        val gridRows = packGridRows(grid, composition.gridCols, faceOf)
+        val gridPacked = packGridSlots(grid, composition.gridCols, faceOf)
         val inlineRows = packInlineRows(inline, faceOf, measuredInlineWidths)
-        val rowHGrid = if (gridRows.isEmpty()) 0f else {
-            gridRows.sumOf { it.height.toDouble() }.toFloat() + gap * (gridRows.size - 1).coerceAtLeast(0)
-        }
+        val rowHGrid = gridPacked.totalHeight
         val rowHInline = if (inlineRows.isEmpty()) 0f else {
             inlineRows.sumOf { it.height.toDouble() }.toFloat() + gap * (inlineRows.size - 1).coerceAtLeast(0)
         }
@@ -1837,17 +2300,22 @@ object WidgetGrids {
 
         val minY = edgePadPx
         val maxY = safeBottomPx.coerceAtLeast(minY)
-        val maxWidth = (width - edgePadPx * 2f).coerceAtLeast(minTouch)
+        val frameMinX = frameLeft + EDGE * unit
+        val frameMaxX = frameLeft + (1f - EDGE) * unit
+        val hasValidFrameSpan = width > edgePadPx * 2f && frameMaxX > frameMinX + minTouch
+        val minX = if (hasValidFrameSpan) maxOf(edgePadPx, frameMinX) else edgePadPx
+        val maxX = if (hasValidFrameSpan) minOf(width - edgePadPx, frameMaxX).coerceAtLeast(minX) else (width - edgePadPx).coerceAtLeast(minX)
+        val maxWidth = (maxX - minX).coerceAtLeast(minTouch.coerceAtMost(maxX - minX).coerceAtLeast(1f))
 
         val wGrid = minOf(unit * FaceGrid.width(FaceGrid.ROW_CELLS), maxWidth)
         val hGrid = maxOf(unit * FaceGrid.CELL * 0.72f, gridSlotH)
         val gridCenterX = inlineBounds?.let { (it.left + it.right) / 2f } ?: (frameLeft + unit / 2f)
-        val leftGrid = (gridCenterX - wGrid / 2f).coerceIn(edgePadPx, (width - edgePadPx - wGrid).coerceAtLeast(edgePadPx))
+        val leftGrid = (gridCenterX - wGrid / 2f).coerceIn(minX, (maxX - wGrid).coerceAtLeast(minX))
 
         val wInline = minOf(unit * INLINE_PLACEHOLDER_RATIO, maxWidth)
         val hInline = inlineSlotH
         val inlineCenterX = gridBounds?.let { (it.left + it.right) / 2f } ?: (frameLeft + unit / 2f)
-        val leftInline = (inlineCenterX - wInline / 2f).coerceIn(edgePadPx, (width - edgePadPx - wInline).coerceAtLeast(edgePadPx))
+        val leftInline = (inlineCenterX - wInline / 2f).coerceIn(minX, (maxX - wInline).coerceAtLeast(minX))
 
         val cTop = clockBounds?.top ?: (height * 0.35f)
         val cBottom = clockBounds?.bottom ?: (height * 0.45f)
@@ -3293,8 +3761,20 @@ object WidgetGrids {
     private fun heightOf(face: ClockFace?): Float {
         face ?: return FaceGrid.CELL
         val root = face.large as? StackNode
-        val fallback = if (zoneOf(face) == WidgetZone.INLINE_1X2) INLINE_HEIGHT else FaceGrid.CELL
+        val fallback = if (zoneOf(face) == WidgetZone.INLINE_1X2) INLINE_HEIGHT else FaceGrid.height(rowSpanOf(face))
         return root?.height ?: fallback
+    }
+
+    private fun heightOf(item: CompositionItem, face: ClockFace?): Float {
+        face ?: return FaceGrid.CELL
+        if (zoneOf(face) == WidgetZone.INLINE_1X2) {
+            return (face.large as? StackNode)?.height ?: INLINE_HEIGHT
+        }
+        val rs = rowSpanOf(item, face)
+        if (item.rowSpan != null || rs > 1) {
+            return FaceGrid.height(rs)
+        }
+        return (face.large as? StackNode)?.height ?: FaceGrid.CELL
     }
 
     private data class EstBox(
@@ -3312,14 +3792,10 @@ object WidgetGrids {
             is LayerNode -> {
                 if (node.alpha <= 0f) return null
                 val layer = layersById[node.id]
-                val w: Float
-                val h: Float
                 if (layer?.isHand == true) {
-                    w = node.size
-                    h = node.size
+                    EstBox(width = node.size, height = node.size)
                 } else if (layer?.isShape == true) {
-                    w = node.size
-                    h = node.size / layer.aspect.coerceAtLeast(0.05f)
+                    EstBox(width = node.size, height = node.size / layer.aspect.coerceAtLeast(0.05f))
                 } else {
                     val isSymbol = layer?.isIcon == true || layer?.font?.startsWith("res:symbols") == true
                     val capRatio = if (isSymbol) 1f else ESTIMATE_CAP_RATIO
@@ -3328,11 +3804,20 @@ object WidgetGrids {
                     val stretchX = node.stretchX ?: 1f
                     val descent = if (layer == null || layer.isTime || layer.isShape) 0f else node.size * ESTIMATE_TEXT_DESCENT
                     val tracking = node.tracking ?: layer?.tracking ?: 0f
+                    val widthAxis = node.width ?: layer?.width ?: 100
                     val slack = (layer?.let { if (it.stroke != null) it.strokeWidth else 0f } ?: 0f) + ESTIMATE_EDGE_SLACK
-                    w = estimateWidthRatio(layer, tracking) * stretchX * node.size + node.size * slack * 2f
-                    h = capRatio * stretch * node.size * lineHeight + descent + node.size * slack * 2f
+                    val w = estimateWidthRatio(layer, tracking, widthAxis) * stretchX * node.size
+                    val h = capRatio * stretch * node.size * lineHeight + descent
+                    val pad = node.size * slack
+                    EstBox(
+                        width = w,
+                        height = h,
+                        minLeft = -pad,
+                        minTop = -pad,
+                        maxRight = w + pad,
+                        maxBottom = h + pad
+                    )
                 }
-                EstBox(width = w, height = h)
             }
 
             is RowNode -> {
@@ -3419,20 +3904,32 @@ object WidgetGrids {
         }
     }
 
-    private fun estimateWidthRatio(layer: FaceLayer?, tracking: Float): Float {
+    private fun estimateWidthRatio(layer: FaceLayer?, tracking: Float, widthAxis: Int): Float {
         if (layer == null) return 1.2f
+        val widthScale = if (FaceFont.hasWidthAxis(layer.font)) {
+            (widthAxis / 100f).coerceIn(0.32f, 1.5f)
+        } else {
+            1f
+        }
+        if (layer.type == FaceLayerType.COLON) {
+            return (0.22f * widthScale).coerceAtLeast(0.08f)
+        }
+        if (layer.type == FaceLayerType.TIME) {
+            val digitW = 0.55f * widthScale
+            val colonW = 0.22f * widthScale
+            return (4f * digitW + colonW + 4f * tracking).coerceAtLeast(0.2f)
+        }
         val chars = when (layer.type) {
             FaceLayerType.HOURS, FaceLayerType.MINUTES -> 2
-            FaceLayerType.TIME -> 5
             FaceLayerType.HOUR_TENS, FaceLayerType.HOUR_ONES,
-            FaceLayerType.MINUTE_TENS, FaceLayerType.MINUTE_ONES,
-            FaceLayerType.COLON -> 1
+            FaceLayerType.MINUTE_TENS, FaceLayerType.MINUTE_ONES -> 1
             FaceLayerType.DATE -> layer.format.length.coerceIn(4, 12)
             FaceLayerType.TEXT -> layer.format.length.coerceIn(1, 14)
             else -> 4
         }
-        val perChar = if (layer.isTime) 0.62f else 0.56f
-        return (chars * perChar + (chars - 1).coerceAtLeast(0) * tracking).coerceAtLeast(0.3f)
+        val perChar = (if (layer.isTime) 0.55f else 0.54f) * widthScale
+        val minWidth = if (chars <= 1) 0.16f else 0.28f
+        return (chars * perChar + (chars - 1).coerceAtLeast(0) * tracking).coerceAtLeast(minWidth)
     }
 
     private fun crossOffset(align: FaceAlign, container: Float, child: Float): Float = when (align) {

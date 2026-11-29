@@ -9,6 +9,8 @@ import com.drdisagree.xmorphclock.domain.editor.FaceComposer
 import com.drdisagree.xmorphclock.domain.editor.FaceEditor
 import com.drdisagree.xmorphclock.domain.editor.ItemGrouping
 import com.drdisagree.xmorphclock.domain.editor.ItemGroups
+import com.drdisagree.xmorphclock.domain.editor.WidgetGrids
+import com.drdisagree.xmorphclock.domain.editor.WidgetZone
 import com.drdisagree.xmorphclock.domain.model.ClockFace
 import com.drdisagree.xmorphclock.domain.model.ComposedFaces
 import com.drdisagree.xmorphclock.domain.model.CompositionDraft
@@ -68,13 +70,15 @@ class EditorViewModel(
     private val redoStack = ArrayDeque<EditorSnapshot>()
     private var lastEditKey: Any? = null
     private var lastEditAt = 0L
+    private var layoutBounds = GridLayoutBounds()
 
     val uiState: StateFlow<EditorUiState> = state.asStateFlow()
 
-    fun open(focus: String?) {
+    fun open(focus: String?, bounds: GridLayoutBounds = GridLayoutBounds()) {
         undoStack.clear()
         redoStack.clear()
         lastEditKey = null
+        layoutBounds = bounds
         viewModelScope.launch {
             val draft = getDraft() ?: return@launch
             val selected = focus?.takeIf { id -> draft.face.layers.any { it.id == id || ItemGroups.belongs(id, it.id) } }
@@ -87,6 +91,55 @@ class EditorViewModel(
                 draft = draft
             )
         }
+    }
+
+    fun widgetGridSize(itemId: Int): Pair<Int, Int>? {
+        val draft = state.value.draft ?: return null
+        val item = draft.parts.composition.item(itemId) ?: return null
+        if (item.clock) return null
+        val widgetFace = draft.parts.widgets[item.style] ?: return null
+        if (WidgetGrids.zoneOf(widgetFace) != WidgetZone.GRID_1X4) return null
+        return WidgetGrids.spanOf(item, widgetFace) to WidgetGrids.rowSpanOf(item, widgetFace)
+    }
+
+    fun setWidgetGridSize(itemId: Int, span: Int, rowSpan: Int): Boolean {
+        val current = state.value
+        val face = current.face ?: return false
+        val draft = current.draft ?: return false
+        val split = FaceComposer.decompose(face, draft.parts)
+        val targetItem = split.composition.item(itemId) ?: return false
+        if (targetItem.clock) return false
+        val widgetFace = split.widgets[targetItem.style] ?: return false
+        if (WidgetGrids.zoneOf(widgetFace) != WidgetZone.GRID_1X4) return false
+
+        val curSpan = WidgetGrids.spanOf(targetItem, widgetFace)
+        val curRowSpan = WidgetGrids.rowSpanOf(targetItem, widgetFace)
+        val nextSpan = span.coerceIn(1, WidgetGrids.MAX_GRID_COLS)
+        val nextRowSpan = rowSpan.coerceIn(1, WidgetGrids.MAX_GRID_ROWS)
+        if (nextSpan == curSpan && nextRowSpan == curRowSpan) return true
+
+        val largeClock = WidgetGrids.estimateClockBounds(split.clock, split.composition.clockItem, ItemState.LARGE)
+        val smallClock = WidgetGrids.estimateClockBounds(split.clock, split.composition.clockItem, ItemState.SMALL)
+        val resized = WidgetGrids.resizeGridWidget(
+            composition = split.composition,
+            itemId = itemId,
+            span = nextSpan,
+            rowSpan = nextRowSpan,
+            faceOf = { style -> split.widgets[style] },
+            clockFace = split.clock,
+            largeClockBounds = largeClock,
+            smallClockBounds = smallClock,
+            largeMinY = layoutBounds.largeMinY,
+            smallMinY = layoutBounds.smallMinY,
+            largeMaxY = layoutBounds.largeMaxY,
+            smallMaxY = layoutBounds.smallMaxY,
+            measuredInlineWidths = layoutBounds.measuredInlineWidths,
+            largeClockBottomFallback = largeClock.bottom,
+            smallClockBottomFallback = smallClock.bottom
+        ) ?: return false
+
+        commitComposition(face, draft, split.copy(composition = resized))
+        return true
     }
 
     fun select(id: String?) {
@@ -105,7 +158,8 @@ class EditorViewModel(
         val item = draft.parts.composition.item(id) ?: return null
         val face = draft.parts.widgets[item.style] ?: return null
         if (face.category != CustomFaces.ELEMENT_CATEGORY || face.layers.size != 1) return null
-        return FaceComposer.prefix(id) + face.layers.first().id
+        val layer = face.layers.firstOrNull() ?: return null
+        return FaceComposer.prefix(id) + layer.id
     }
 
     fun setEditingOn(on: Boolean) = state.update { it.copy(editingOn = on) }
@@ -188,8 +242,11 @@ class EditorViewModel(
         return FaceEditor.groupSize(face, belongs, large) / base
     }
 
-    fun setGroupScale(key: String, target: Float) = edit("groupScale:$key") { face, current ->
-        scaleGroupTo(face, current, key, target)
+    fun setGroupScale(key: String, target: Float) {
+        if (!target.isFinite() || target <= 0f) return
+        edit("groupScale:$key") { face, current ->
+            scaleGroupTo(face, current, key, target)
+        }
     }
 
     fun resetGroup(key: String) = edit("groupReset:$key") { face, current ->
@@ -493,9 +550,12 @@ class EditorViewModel(
         move(id, 0f, y - placement.y)
     }
 
-    fun resize(id: String, width: Float, height: Float) = edit("resize:$id") { face, current ->
-        val scoped = FaceEditor.write(face, listOf(id), current.scope, StyleKey.WIDTH, width.coerceIn(25f, 151f))
-        FaceEditor.write(scoped, listOf(id), current.scope, StyleKey.HEIGHT, height.coerceIn(560f, 788f))
+    fun resize(id: String, width: Float, height: Float) {
+        if (!width.isFinite() || !height.isFinite()) return
+        edit("resize:$id") { face, current ->
+            val scoped = FaceEditor.write(face, listOf(id), current.scope, StyleKey.WIDTH, width.coerceIn(25f, 151f))
+            FaceEditor.write(scoped, listOf(id), current.scope, StyleKey.HEIGHT, height.coerceIn(560f, 788f))
+        }
     }
 
     fun transformBase(id: String): Pair<Float, Float> {
@@ -505,14 +565,17 @@ class EditorViewModel(
         return FaceEditor.read(face, id, current.scope, StyleKey.SIZE) to FaceEditor.read(face, id, current.scope, StyleKey.ROTATION)
     }
 
-    fun transform(id: String, size: Float, rotation: Float, dx: Float, dy: Float) = edit("transform:$id") { face, current ->
-        if (ItemGroups.isGroup(id)) {
-            val scaled = scaleGroupTo(face, current, id, size)
-            return@edit if (dx == 0f && dy == 0f) scaled else shift(scaled, current, id, dx, dy)
+    fun transform(id: String, size: Float, rotation: Float, dx: Float, dy: Float) {
+        if (!size.isFinite() || !rotation.isFinite() || !dx.isFinite() || !dy.isFinite()) return
+        edit("transform:$id") { face, current ->
+            if (ItemGroups.isGroup(id)) {
+                val scaled = scaleGroupTo(face, current, id, size)
+                return@edit if (dx == 0f && dy == 0f) scaled else shift(scaled, current, id, dx, dy)
+            }
+            val sized = FaceEditor.write(face, listOf(id), current.scope, StyleKey.SIZE, size.coerceIn(MIN_SIZE, MAX_SIZE))
+            val turned = FaceEditor.write(sized, listOf(id), current.scope, StyleKey.ROTATION, rotation.coerceIn(-MAX_ROTATION, MAX_ROTATION))
+            if (dx == 0f && dy == 0f) turned else shift(turned, current, id, dx, dy)
         }
-        val sized = FaceEditor.write(face, listOf(id), current.scope, StyleKey.SIZE, size.coerceIn(MIN_SIZE, MAX_SIZE))
-        val turned = FaceEditor.write(sized, listOf(id), current.scope, StyleKey.ROTATION, rotation.coerceIn(-MAX_ROTATION, MAX_ROTATION))
-        if (dx == 0f && dy == 0f) turned else shift(turned, current, id, dx, dy)
     }
 
     fun endGesture() {
@@ -577,3 +640,11 @@ private const val MAX_SIZE = 1.5f
 private const val MAX_ROTATION = 180f
 private const val MIN_GROUP_SCALE = 0.3f
 private const val MAX_GROUP_SCALE = 3f
+
+data class GridLayoutBounds(
+    val largeMinY: Float = 0.02f,
+    val smallMinY: Float = 0.02f,
+    val largeMaxY: Float = 1.9f,
+    val smallMaxY: Float = 1.9f,
+    val measuredInlineWidths: Map<Int, Float> = emptyMap()
+)

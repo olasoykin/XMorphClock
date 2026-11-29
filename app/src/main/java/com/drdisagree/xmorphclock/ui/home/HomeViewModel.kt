@@ -42,6 +42,7 @@ import com.drdisagree.xmorphclock.domain.usecase.SetLockscreenShortcutUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SyncLockscreenShortcutsUseCase
 import com.drdisagree.xmorphclock.domain.usecase.UpdateCompositionUseCase
 import com.drdisagree.xmorphclock.domain.usecase.UpdateStylePresetUseCase
+import com.drdisagree.xmorphclock.ui.editor.GridLayoutBounds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -228,7 +229,12 @@ class HomeViewModel(
 
             LockTarget.WIDGET_GRID -> {
                 tab.value = FaceTab.WIDGETS
-                item.value = state.gridWidgets.firstOrNull()?.id
+                val currentId = item.value
+                item.value = if (currentId != null && state.gridWidgets.any { it.id == currentId }) {
+                    currentId
+                } else {
+                    state.gridWidgets.firstOrNull()?.id
+                }
             }
 
             LockTarget.INLINE_GRID -> {
@@ -253,6 +259,11 @@ class HomeViewModel(
 
     fun onShortcutSelected(slot: ShortcutSlot, affordanceId: String) {
         viewModelScope.launch { setLockscreenShortcut(slot, affordanceId) }
+    }
+
+    fun onSelectPlacedItem(id: Int) {
+        item.value = id
+        focus.value = null
     }
 
     fun onItemSelected(id: Int?) {
@@ -441,7 +452,9 @@ class HomeViewModel(
                             itemState = itemState,
                             faceOf = snapshotState::faceOf,
                             measuredInlineWidths = widthsSnapshot,
-                            centerHorizontally = false
+                            centerHorizontally = false,
+                            minY = minY,
+                            maxY = maxY
                         )
                     } else {
                         WidgetGrids.layoutZone(
@@ -735,6 +748,64 @@ class HomeViewModel(
         draftComposition.value = next
     }
 
+    fun onWidgetSizeChange(itemId: Int, span: Int, rowSpan: Int) {
+        val state = uiState.value
+        val largeClock = clockBoundsOf(state, ItemState.LARGE)
+        val smallClock = clockBoundsOf(state, ItemState.SMALL)
+        val widths = measuredInlineWidths.toMap()
+        val largeMinY = minYOf(ItemState.LARGE)
+        val smallMinY = minYOf(ItemState.SMALL)
+        val largeMaxY = maxYOf(ItemState.LARGE)
+        val smallMaxY = maxYOf(ItemState.SMALL)
+        val largeFallback = largeClock?.bottom ?: clockBottomY(state, ItemState.LARGE)
+        val smallFallback = smallClock?.bottom ?: clockBottomY(state, ItemState.SMALL)
+        val clockFace = state.clockPreset?.face
+
+        val check = WidgetGrids.resizeGridWidget(
+            composition = state.composition,
+            itemId = itemId,
+            span = span,
+            rowSpan = rowSpan,
+            faceOf = state::faceOf,
+            clockFace = clockFace,
+            largeClockBounds = largeClock,
+            smallClockBounds = smallClock,
+            largeMinY = largeMinY,
+            smallMinY = smallMinY,
+            largeMaxY = largeMaxY,
+            smallMaxY = smallMaxY,
+            measuredInlineWidths = widths,
+            largeClockBottomFallback = largeFallback,
+            smallClockBottomFallback = smallFallback
+        )
+        if (check == null) {
+            notices.tryEmit(R.string.widget_grid_full)
+            return
+        }
+        autoFittedKeys.clear()
+        viewModelScope.launch {
+            updateComposition { current ->
+                WidgetGrids.resizeGridWidget(
+                    composition = current,
+                    itemId = itemId,
+                    span = span,
+                    rowSpan = rowSpan,
+                    faceOf = state::faceOf,
+                    clockFace = clockFace,
+                    largeClockBounds = largeClock,
+                    smallClockBounds = smallClock,
+                    largeMinY = largeMinY,
+                    smallMinY = smallMinY,
+                    largeMaxY = largeMaxY,
+                    smallMaxY = smallMaxY,
+                    measuredInlineWidths = widths,
+                    largeClockBottomFallback = largeFallback,
+                    smallClockBottomFallback = smallFallback
+                ) ?: current
+            }
+        }
+    }
+
     fun onInlineRowsChange(itemState: ItemState, rows: Int) {
         lastEditedItemState = itemState
         autoFittedKeys.clear()
@@ -961,21 +1032,40 @@ class HomeViewModel(
                     clockBounds = largeClock,
                     clockFace = state.clockPreset?.face,
                     itemState = ItemState.LARGE,
-                    minY = largeMinY
+                    minY = largeMinY,
+                    allowEmptyRowMatch = true
                 )
             ) {
-                notices.tryEmit(if (zone == WidgetZone.INLINE_1X2) R.string.inline_grid_full else R.string.widget_grid_full)
+                notices.tryEmit(if (zone == WidgetZone.GRID_1X4) R.string.widget_grid_full else R.string.inline_grid_full)
                 return@launch
             }
             val newId = state.composition.nextId
             val largeClockBottom = largeClock?.bottom ?: clockBottomY(state, ItemState.LARGE)
             val smallClockBottom = smallClock?.bottom ?: clockBottomY(state, ItemState.SMALL)
             updateComposition { current ->
+                if (!WidgetGrids.canAdd(
+                        composition = current,
+                        face = face,
+                        faceOf = state::faceOf,
+                        maxY = largeMaxY,
+                        measuredInlineWidths = widths,
+                        clockBounds = largeClock,
+                        clockFace = state.clockPreset?.face,
+                        itemState = ItemState.LARGE,
+                        minY = largeMinY,
+                        allowEmptyRowMatch = true
+                    )
+                ) {
+                    return@updateComposition current
+                }
                 val gridWasEmpty = WidgetGrids.gridItems(current, state::faceOf).isEmpty()
                 val inlineWasEmpty = WidgetGrids.inlineItems(current, state::faceOf).isEmpty()
                 var next = current.add(style, null, null).let { added ->
                     when {
-                        zone == WidgetZone.GRID_1X4 && gridWasEmpty -> added.copy(gridDocked = true)
+                        zone == WidgetZone.GRID_1X4 -> added.copy(
+                            gridDocked = if (gridWasEmpty) true else added.gridDocked,
+                            gridRows = if (gridWasEmpty) maxOf(added.gridRows, WidgetGrids.rowSpanOf(face)) else added.gridRows
+                        )
                         zone == WidgetZone.INLINE_1X2 && inlineWasEmpty -> added.copy(inlineDocked = true)
                         else -> added
                     }
@@ -1196,8 +1286,9 @@ class HomeViewModel(
         val smallClockBottom = smallClock?.bottom ?: clockBottomY(state, ItemState.SMALL)
         updateComposition { current ->
             var next = current.remove(itemId)
-            if (zone == WidgetZone.GRID_1X4 && WidgetGrids.gridItems(next, state::faceOf).isEmpty()) {
-                next = next.copy(gridDocked = true, gridCols = FaceGrid.ROW_CELLS, gridRows = 1)
+            val remainingGrid = WidgetGrids.gridItems(next, state::faceOf)
+            if (zone == WidgetZone.GRID_1X4 && remainingGrid.isEmpty()) {
+                next = next.copy(gridDocked = true, gridCols = WidgetGrids.MAX_GRID_COLS, gridRows = 1)
             } else if (zone == WidgetZone.INLINE_1X2 && WidgetGrids.inlineItems(next, state::faceOf).isEmpty()) {
                 next = next.copy(inlineDocked = true, inlineRows = 1)
             }
@@ -1232,7 +1323,11 @@ class HomeViewModel(
             next
         }
         if (item.value == itemId) {
-            item.value = null
+            item.value = if (zone == WidgetZone.GRID_1X4) {
+                uiState.value.gridWidgets.firstOrNull()?.id
+            } else {
+                null
+            }
             focus.value = null
         }
     }
@@ -1242,38 +1337,31 @@ class HomeViewModel(
         val inInline = activeTarget.value == LockTarget.INLINE_GRID
         val rawFace = if (kind == ElementKind.TEXT) CustomFaces.text(name, text) else CustomFaces.element(name, ElementFactory.create(kind, text))
         rawFace ?: return
-        val remaining = (state.composition.gridCapacity - state.gridCellsUsed).coerceAtLeast(1)
-        val face = if (inInline) {
-            rawFace.copy(category = "inline")
-        } else {
-            val targetSpan = rawFace.span.coerceIn(1, minOf(remaining, state.composition.gridCols, 2))
-            rawFace.copy(span = targetSpan)
-        }
-        if (!WidgetGrids.canAdd(
-                composition = state.composition,
-                face = face,
-                faceOf = state::faceOf,
-                maxY = maxYOf(ItemState.LARGE),
-                measuredInlineWidths = measuredInlineWidths.toMap(),
-                clockBounds = clockBoundsOf(state, ItemState.LARGE),
-                clockFace = state.clockPreset?.face,
-                itemState = ItemState.LARGE,
-                minY = minYOf(ItemState.LARGE)
-            )
-        ) {
+        val face = if (inInline) rawFace.copy(category = "inline") else rawFace
+        val fits = WidgetGrids.canAdd(
+            composition = state.composition,
+            face = face,
+            faceOf = state::faceOf,
+            maxY = maxYOf(ItemState.LARGE),
+            measuredInlineWidths = measuredInlineWidths.toMap(),
+            clockBounds = clockBoundsOf(state, ItemState.LARGE),
+            clockFace = state.clockPreset?.face,
+            itemState = ItemState.LARGE,
+            minY = minYOf(ItemState.LARGE),
+            allowEmptyRowMatch = !inInline
+        )
+        if (!fits) {
             notices.tryEmit(if (inInline) R.string.inline_grid_full else R.string.widget_grid_full)
             return
         }
         viewModelScope.launch { addCreated(createFace(FaceKind.WIDGET, face)) }
     }
 
-    fun onAddImage(uri: String, name: String) {
+    fun onAddImage(uri: String, name: String, span: Int? = null, rowSpan: Int? = null) {
         val state = uiState.value
         viewModelScope.launch {
             val image = importImage(uri) ?: return@launch
-            val rawFace = CustomFaces.image(name, image)
-            val remaining = (state.composition.gridCapacity - state.gridCellsUsed).coerceAtLeast(1)
-            val fitted = rawFace.copy(span = rawFace.span.coerceIn(1, minOf(remaining, state.composition.gridCols, 2)))
+            val fitted = CustomFaces.image(name, image, targetSpan = span, targetRowSpan = rowSpan)
             if (!WidgetGrids.canAdd(
                     composition = state.composition,
                     face = fitted,
@@ -1283,7 +1371,8 @@ class HomeViewModel(
                     clockBounds = clockBoundsOf(state, ItemState.LARGE),
                     clockFace = state.clockPreset?.face,
                     itemState = ItemState.LARGE,
-                    minY = minYOf(ItemState.LARGE)
+                    minY = minYOf(ItemState.LARGE),
+                    allowEmptyRowMatch = true
                 )
             ) {
                 notices.tryEmit(R.string.widget_grid_full)
@@ -1383,6 +1472,14 @@ class HomeViewModel(
             ?: return null
         return ItemGroups.keyOfItem(selected.id, selected.clock)
     }
+
+    fun editorLayoutBounds(): GridLayoutBounds = GridLayoutBounds(
+        largeMinY = minYOf(ItemState.LARGE),
+        smallMinY = minYOf(ItemState.SMALL),
+        largeMaxY = maxYOf(ItemState.LARGE),
+        smallMaxY = maxYOf(ItemState.SMALL),
+        measuredInlineWidths = measuredInlineWidths.toMap()
+    )
 
     fun onDuplicate(preset: FacePreset, name: String) {
         viewModelScope.launch { duplicatePreset(preset, name) }

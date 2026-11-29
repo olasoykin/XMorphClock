@@ -10,6 +10,7 @@ internal class ExtentsReporter : ViewTreeObserver.OnPreDrawListener {
 
     var origin: () -> Offset = { Offset.Zero }
     var onChange: ((Map<String, RectF>) -> Unit)? = null
+    var onAnimatingChange: ((Boolean) -> Unit)? = null
     private var view: ClockFaceView? = null
     private var observer: ViewTreeObserver? = null
     private var last: Map<String, RectF> = emptyMap()
@@ -35,7 +36,10 @@ internal class ExtentsReporter : ViewTreeObserver.OnPreDrawListener {
         lastWidth = -1
         lastShiftX = Float.NaN
         lastShiftY = Float.NaN
-        wasAnimating = false
+        if (wasAnimating) {
+            wasAnimating = false
+            onAnimatingChange?.invoke(false)
+        }
     }
 
     override fun onPreDraw(): Boolean {
@@ -45,6 +49,9 @@ internal class ExtentsReporter : ViewTreeObserver.OnPreDrawListener {
         val rev = target.layoutRevision
         val w = target.width
         val animating = target.isLayoutAnimating
+        if (animating != wasAnimating) {
+            onAnimatingChange?.invoke(animating)
+        }
         if (!animating && !wasAnimating && last.isNotEmpty() &&
             rev == lastRevision && w == lastWidth &&
             abs(shift.x - lastShiftX) < SHIFT_TOLERANCE &&

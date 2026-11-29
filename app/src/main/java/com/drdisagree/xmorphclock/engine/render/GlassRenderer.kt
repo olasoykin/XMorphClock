@@ -25,6 +25,9 @@ internal class GlassRenderer {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bounds = RectF()
+    private val maskBlurPaint = Paint()
+    private val maskOffset = IntArray(2)
+    private var lastMaskBlurRadius = -1
     private val masks = LinkedHashMap<String, GlassMask>(MASK_CACHE_SIZE, 0.75f, true)
 
     fun draw(canvas: Canvas, path: Path, key: String, image: Shader, alpha: Int, tint: Int, tintAmount: Float, bevel: Float) {
@@ -32,7 +35,7 @@ internal class GlassRenderer {
         if (bounds.isEmpty) return
         val edge = max(1f, min(bevel, min(bounds.width(), bounds.height()) * REFRACTION_RATIO))
         val base = edge * REFRACTION_DEPTH
-        val mask = mask(path, key, edge)
+        val mask = mask(path, key, edge) ?: return
         shader.setInputShader(IMAGE, image)
         shader.setFloatUniform(ORIGIN, bounds.left, bounds.top)
         shader.setFloatUniform(SIZE, bounds.width(), bounds.height())
@@ -42,52 +45,57 @@ internal class GlassRenderer {
         shader.setFloatUniform(DISPERSION, DISPERSION_AMOUNT)
         shader.setFloatUniform(RIM, RIM_AMOUNT)
         shader.setFloatUniform(SATURATION, 1f)
-        shader.setFloatUniform(DIM, Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, tintAmount)
+        shader.setFloatUniform(DIM, Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, if (tintAmount.isFinite()) tintAmount else 0f)
         shader.setInputShader(MASK, mask.shader)
         shader.setFloatUniform(USE_MASK, 1f)
         shader.setFloatUniform(MASK_ORIGIN, bounds.left + mask.originX / mask.scale, bounds.top + mask.originY / mask.scale)
         shader.setFloatUniform(MASK_SCALE, mask.scale)
         shader.setFloatUniform(MASK_RANGE, mask.range / mask.scale)
         paint.shader = shader
-        paint.alpha = alpha
+        paint.alpha = alpha.coerceIn(0, 255)
         canvas.drawPath(path, paint)
         paint.shader = null
     }
 
-    private fun mask(path: Path, key: String, edge: Float): GlassMask {
-        val bucketWidth = max(MASK_SIZE_STEP, (bounds.width() / MASK_SIZE_STEP).roundToInt() * MASK_SIZE_STEP)
+    private fun mask(path: Path, key: String, edge: Float): GlassMask? {
+        val bucketWidth = max(MASK_SIZE_STEP, (bounds.width() / MASK_SIZE_STEP).roundToInt() * MASK_SIZE_STEP).coerceAtMost(1024)
         val scale = bucketWidth / max(1f, bounds.width())
-        val bucketHeight = max(1, (bounds.height() * scale).roundToInt())
-        val blurRadius = max(1, (edge * scale * MASK_BLUR).roundToInt())
+        val bucketHeight = max(1, (bounds.height() * scale).roundToInt()).coerceAtMost(1024)
+        val blurRadius = max(1, (edge * scale * MASK_BLUR).roundToInt()).coerceAtMost(64)
         val cacheKey = "$key|$bucketWidth|$bucketHeight|$blurRadius"
         masks[cacheKey]?.let { return it }
         val padding = MASK_PADDING + blurRadius * 3
-        val sharp = createBitmap(bucketWidth + padding * 2, bucketHeight + padding * 2, Bitmap.Config.ALPHA_8)
-        Canvas(sharp).apply {
-            translate(padding.toFloat(), padding.toFloat())
-            scale(scale, scale)
-            translate(-bounds.left, -bounds.top)
-            drawPath(path, maskPaint)
+        return try {
+            val sharp = createBitmap(bucketWidth + padding * 2, bucketHeight + padding * 2, Bitmap.Config.ALPHA_8)
+            Canvas(sharp).apply {
+                translate(padding.toFloat(), padding.toFloat())
+                scale(scale, scale)
+                translate(-bounds.left, -bounds.top)
+                drawPath(path, maskPaint)
+            }
+            if (lastMaskBlurRadius != blurRadius) {
+                val sigma = sqrt(blurRadius * (blurRadius + 1f))
+                maskBlurPaint.maskFilter = BlurMaskFilter(max(0.5f, (sigma - 0.5f) / BLUR_SIGMA_SCALE), BlurMaskFilter.Blur.NORMAL)
+                lastMaskBlurRadius = blurRadius
+            }
+            val blurred = sharp.extractAlpha(maskBlurPaint, maskOffset)
+            sharp.recycle()
+            if (blurred == null) return null
+            val mask = GlassMask(
+                BitmapShader(blurred, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                    filterMode = BitmapShader.FILTER_MODE_LINEAR
+                },
+                maskOffset[0] - padding.toFloat(),
+                maskOffset[1] - padding.toFloat(),
+                scale,
+                blurRadius * MASK_RAMP
+            )
+            if (masks.size >= MASK_CACHE_SIZE) masks.remove(masks.keys.first())
+            masks[cacheKey] = mask
+            mask
+        } catch (e: Throwable) {
+            null
         }
-        val sigma = sqrt(blurRadius * (blurRadius + 1f))
-        val blurPaint = Paint().apply {
-            maskFilter = BlurMaskFilter(max(0.5f, (sigma - 0.5f) / BLUR_SIGMA_SCALE), BlurMaskFilter.Blur.NORMAL)
-        }
-        val offset = IntArray(2)
-        val blurred = sharp.extractAlpha(blurPaint, offset)
-        sharp.recycle()
-        val mask = GlassMask(
-            BitmapShader(blurred, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-                filterMode = BitmapShader.FILTER_MODE_LINEAR
-            },
-            offset[0] - padding.toFloat(),
-            offset[1] - padding.toFloat(),
-            scale,
-            blurRadius * MASK_RAMP
-        )
-        if (masks.size >= MASK_CACHE_SIZE) masks.remove(masks.keys.first())
-        masks[cacheKey] = mask
-        return mask
     }
 
     private companion object {

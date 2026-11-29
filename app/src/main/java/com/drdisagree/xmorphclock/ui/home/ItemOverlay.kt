@@ -127,6 +127,7 @@ fun BoxScope.ItemOverlay(
     onInlineRowsChange: (ItemState, Int) -> Unit,
     onDragEnd: () -> Unit,
     onToggleWidgetsPosition: () -> Unit,
+    onSelectWidgetItem: (Int) -> Unit = {},
     onMeasured: (Map<Int, ItemBounds>, Float, Float, Map<ItemState, Float>, Map<ItemState, Float>) -> Unit
 ) {
     val density = LocalDensity.current
@@ -278,8 +279,13 @@ fun BoxScope.ItemOverlay(
     val gridRect = gridRaw?.padded(pad)
     val inlineRect = inlineRaw?.padded(pad)
 
-    val usedGridRows = remember(itemBounds, gridWidgetIds) {
-        distinctRowCount(gridWidgetIds.mapNotNull { itemBounds[it] })
+    val usedGridRows = remember(itemBounds, gridWidgetIds, gridRect, unit, pad) {
+        val distinct = distinctRowCount(gridWidgetIds.mapNotNull { itemBounds[it] })
+        val byHeight = if (gridRect != null && unit > 0f) {
+            val contentH = ((gridRect.height() - pad * 2f) / unit).coerceAtLeast(0f)
+            ((contentH + FaceGrid.GAP) / (FaceGrid.CELL + FaceGrid.GAP)).roundToInt().coerceAtLeast(1)
+        } else 1
+        maxOf(distinct, byHeight)
     }
     val usedInlineRows = remember(itemBounds, inlineWidgetIds) {
         distinctRowCount(inlineWidgetIds.mapNotNull { itemBounds[it] })
@@ -294,6 +300,7 @@ fun BoxScope.ItemOverlay(
         composition.gridRows,
         usedGridRows,
         unit,
+        frameLeft,
         pad,
         slotGap,
         edgePadPx,
@@ -301,70 +308,97 @@ fun BoxScope.ItemOverlay(
         safeBottomPx
     ) {
         if (gridRect == null) null
-        else if (activeTarget != LockTarget.WIDGET_GRID || unit <= 0f) gridRect
         else {
-            val targetCols = composition.gridCols.coerceIn(1, WidgetGrids.MAX_GRID_COLS)
-            val targetRows = composition.gridRows.coerceIn(1, WidgetGrids.MAX_GRID_ROWS)
-            val rowStepPx = unit * (FaceGrid.CELL + FaceGrid.GAP)
-            val extraRows = (targetRows - usedGridRows).coerceAtLeast(0)
-            val isAboveClock = clockRect != null && gridRect.centerY() < clockRect.centerY()
+            val frameMinX = if (unit > 0f) frameLeft + HORIZONTAL_EDGE * unit else edgePadPx
+            val frameMaxX = if (unit > 0f) frameLeft + (1f - HORIZONTAL_EDGE) * unit else (width - edgePadPx)
+            val hasFrameSpan = width > edgePadPx * 2f && frameMaxX > frameMinX + minTouch
+            val screenMinX = if (hasFrameSpan) maxOf(edgePadPx, frameMinX) else edgePadPx
+            val screenMaxX = if (hasFrameSpan) minOf(width - edgePadPx, frameMaxX).coerceAtLeast(screenMinX) else (width - edgePadPx).coerceAtLeast(screenMinX)
 
-            var minAllowedTopPx = edgePadPx
-            var maxAllowedBottomPx = safeBottomPx
-            if (clockRect != null) {
-                if (isAboveClock) {
-                    maxAllowedBottomPx = minOf(maxAllowedBottomPx, clockRect.top - slotGap)
-                } else {
-                    minAllowedTopPx = maxOf(minAllowedTopPx, clockRect.bottom + slotGap)
-                }
-            }
-            if (inlineRect != null) {
-                if (inlineRect.centerY() < gridRect.centerY()) {
-                    minAllowedTopPx = maxOf(minAllowedTopPx, inlineRect.bottom + slotGap)
-                } else {
-                    maxAllowedBottomPx = minOf(maxAllowedBottomPx, inlineRect.top - slotGap)
-                }
-            }
-
-            val targetTop = if (isAboveClock) {
-                maxOf(minAllowedTopPx, gridRect.top - extraRows * rowStepPx).coerceAtMost(gridRect.top)
+            if (activeTarget != LockTarget.WIDGET_GRID || unit <= 0f) {
+                RectF(
+                    gridRect.left.coerceIn(screenMinX, screenMaxX),
+                    gridRect.top.coerceIn(edgePadPx, safeBottomPx),
+                    gridRect.right.coerceIn(screenMinX, screenMaxX),
+                    gridRect.bottom.coerceIn(edgePadPx, safeBottomPx)
+                )
             } else {
-                gridRect.top
-            }
-            val targetBottom = if (isAboveClock) {
-                gridRect.bottom
-            } else {
-                minOf(maxAllowedBottomPx, gridRect.bottom + extraRows * rowStepPx).coerceAtLeast(gridRect.bottom)
-            }
+                val targetCols = composition.gridCols.coerceIn(1, WidgetGrids.MAX_GRID_COLS)
+                val targetRows = composition.gridRows.coerceIn(1, WidgetGrids.MAX_GRID_ROWS)
+                val rowStepPx = unit * (FaceGrid.CELL + FaceGrid.GAP)
+                val extraRows = (targetRows - usedGridRows).coerceAtLeast(0)
+                val isAboveClock = clockRect != null && gridRect.centerY() < clockRect.centerY()
 
-            val targetW = unit * FaceGrid.width(targetCols) + pad * 2f
-            val cx = (gridRect.left + gridRect.right) / 2f
-            var leftLimit = edgePadPx
-            var rightLimit = width - edgePadPx
-            listOfNotNull(clockRect, inlineRect).forEach { obs ->
-                val overlapsVertically = targetTop < obs.bottom + slotGap && targetBottom > obs.top - slotGap
-                if (overlapsVertically) {
-                    if (obs.centerX() < cx) {
-                        leftLimit = maxOf(leftLimit, obs.right + slotGap)
-                    } else if (obs.centerX() > cx) {
-                        rightLimit = minOf(rightLimit, obs.left - slotGap)
+                var minAllowedTopPx = edgePadPx
+                var maxAllowedBottomPx = safeBottomPx
+                if (clockRect != null) {
+                    if (isAboveClock) {
+                        maxAllowedBottomPx = minOf(maxAllowedBottomPx, clockRect.top - slotGap)
+                    } else {
+                        minAllowedTopPx = maxOf(minAllowedTopPx, clockRect.bottom + slotGap)
                     }
                 }
+                if (inlineRect != null) {
+                    if (inlineRect.centerY() < gridRect.centerY()) {
+                        minAllowedTopPx = maxOf(minAllowedTopPx, inlineRect.bottom + slotGap)
+                    } else {
+                        maxAllowedBottomPx = minOf(maxAllowedBottomPx, inlineRect.top - slotGap)
+                    }
+                }
+
+                val clampedTop = gridRect.top.coerceIn(edgePadPx, safeBottomPx)
+                val rawMaxDisplayBottomPx = if (inlineRect != null && inlineRect.centerY() >= gridRect.centerY()) {
+                    maxAllowedBottomPx
+                } else {
+                    maxOf(maxAllowedBottomPx, (shortcutRowTop - with(density) { 4.dp.toPx() }).coerceAtLeast(safeBottomPx))
+                }
+                val maxDisplayBottomPx = maxOf(clampedTop, rawMaxDisplayBottomPx)
+                val clampedBottom = gridRect.bottom.coerceIn(clampedTop, maxDisplayBottomPx)
+                val fullGridH = unit * FaceGrid.height(targetRows) + pad * 2f
+                val rawTargetTop = if (isAboveClock) {
+                    maxOf(minAllowedTopPx, minOf(clampedTop - extraRows * rowStepPx, clampedBottom - fullGridH)).coerceAtMost(clampedTop)
+                } else {
+                    clampedTop
+                }
+                val targetTop = rawTargetTop.coerceIn(edgePadPx, maxOf(edgePadPx, maxDisplayBottomPx))
+                val rawTargetBottom = if (isAboveClock) {
+                    clampedBottom
+                } else {
+                    minOf(maxDisplayBottomPx, maxOf(clampedBottom + extraRows * rowStepPx, clampedTop + fullGridH)).coerceAtLeast(clampedBottom)
+                }
+                val targetBottom = rawTargetBottom.coerceIn(targetTop, maxOf(targetTop, maxDisplayBottomPx))
+
+                val targetW = unit * FaceGrid.width(targetCols) + pad * 2f
+                val cx = (gridRect.left + gridRect.right) / 2f
+                var leftLimit = screenMinX
+                var rightLimit = screenMaxX
+                listOfNotNull(clockRect, inlineRect).forEach { obs ->
+                    val overlapsVertically = targetTop < obs.bottom + slotGap && targetBottom > obs.top - slotGap
+                    if (overlapsVertically) {
+                        if (obs.centerX() < cx) {
+                            leftLimit = maxOf(leftLimit, obs.right + slotGap)
+                        } else if (obs.centerX() > cx) {
+                            rightLimit = minOf(rightLimit, obs.left - slotGap)
+                        }
+                    }
+                }
+                val effLeftLimit = minOf(leftLimit, gridRect.left).coerceIn(screenMinX, screenMaxX)
+                val effRightLimit = maxOf(rightLimit, gridRect.right).coerceIn(effLeftLimit, screenMaxX)
+                val clampedW = minOf(targetW, (effRightLimit - effLeftLimit).coerceAtLeast(1f))
+                val desiredLeft = (cx - clampedW / 2f).coerceIn(
+                    effLeftLimit,
+                    (effRightLimit - clampedW).coerceAtLeast(effLeftLimit)
+                )
+                val desiredRight = (desiredLeft + clampedW).coerceAtMost(effRightLimit)
+                val clampedGridLeft = gridRect.left.coerceIn(screenMinX, screenMaxX)
+                val clampedGridRight = gridRect.right.coerceIn(clampedGridLeft, screenMaxX)
+                RectF(
+                    minOf(clampedGridLeft, desiredLeft).coerceIn(screenMinX, screenMaxX),
+                    targetTop,
+                    maxOf(clampedGridRight, desiredRight).coerceIn(screenMinX, screenMaxX),
+                    targetBottom
+                )
             }
-            val effLeftLimit = minOf(leftLimit, gridRect.left)
-            val effRightLimit = maxOf(rightLimit, gridRect.right)
-            val clampedW = minOf(targetW, (effRightLimit - effLeftLimit).coerceAtLeast(gridRect.width()))
-            val desiredLeft = (cx - clampedW / 2f).coerceIn(
-                effLeftLimit,
-                (effRightLimit - clampedW).coerceAtLeast(effLeftLimit)
-            )
-            val desiredRight = (desiredLeft + clampedW).coerceAtMost(effRightLimit)
-            RectF(
-                minOf(gridRect.left, desiredLeft),
-                targetTop,
-                maxOf(gridRect.right, desiredRight),
-                targetBottom
-            )
         }
     }
 
@@ -376,56 +410,80 @@ fun BoxScope.ItemOverlay(
         composition.inlineRows,
         usedInlineRows,
         unit,
+        frameLeft,
         slotGap,
         edgePadPx,
+        width,
         safeBottomPx
     ) {
         if (inlineRect == null) null
-        else if (activeTarget != LockTarget.INLINE_GRID || unit <= 0f) inlineRect
         else {
-            val targetRows = composition.inlineRows.coerceIn(1, WidgetGrids.MAX_INLINE_ROWS)
-            val rowStepPx = unit * (0.08f + FaceGrid.GAP)
-            val extraRows = (targetRows - usedInlineRows).coerceAtLeast(0)
-            val isAboveClock = clockRect != null && inlineRect.centerY() < clockRect.centerY()
-
-            var minAllowedTopPx = edgePadPx
-            var maxAllowedBottomPx = safeBottomPx
-            if (clockRect != null) {
-                if (isAboveClock) {
-                    maxAllowedBottomPx = minOf(maxAllowedBottomPx, clockRect.top - slotGap)
-                } else {
-                    minAllowedTopPx = maxOf(minAllowedTopPx, clockRect.bottom + slotGap)
-                }
-            }
-            if (gridRect != null) {
-                if (gridRect.centerY() < inlineRect.centerY()) {
-                    minAllowedTopPx = maxOf(minAllowedTopPx, gridRect.bottom + slotGap)
-                } else {
-                    maxAllowedBottomPx = minOf(maxAllowedBottomPx, gridRect.top - slotGap)
-                }
-            }
-
-            val targetTop = if (isAboveClock) {
-                maxOf(minAllowedTopPx, inlineRect.top - extraRows * rowStepPx).coerceAtMost(inlineRect.top)
+            val frameMinX = if (unit > 0f) frameLeft + HORIZONTAL_EDGE * unit else edgePadPx
+            val frameMaxX = if (unit > 0f) frameLeft + (1f - HORIZONTAL_EDGE) * unit else (width - edgePadPx)
+            val hasFrameSpan = width > edgePadPx * 2f && frameMaxX > frameMinX + minTouch
+            val screenMinX = if (hasFrameSpan) maxOf(edgePadPx, frameMinX) else edgePadPx
+            val screenMaxX = if (hasFrameSpan) minOf(width - edgePadPx, frameMaxX).coerceAtLeast(screenMinX) else (width - edgePadPx).coerceAtLeast(screenMinX)
+            val clampedLeft = inlineRect.left.coerceIn(screenMinX, screenMaxX)
+            val clampedRight = inlineRect.right.coerceIn(clampedLeft, screenMaxX)
+            if (activeTarget != LockTarget.INLINE_GRID || unit <= 0f) {
+                RectF(
+                    clampedLeft,
+                    inlineRect.top.coerceIn(edgePadPx, safeBottomPx),
+                    clampedRight,
+                    inlineRect.bottom.coerceIn(edgePadPx, safeBottomPx)
+                )
             } else {
-                inlineRect.top
+                val targetRows = composition.inlineRows.coerceIn(1, WidgetGrids.MAX_INLINE_ROWS)
+                val rowStepPx = unit * (0.08f + FaceGrid.GAP)
+                val extraRows = (targetRows - usedInlineRows).coerceAtLeast(0)
+                val isAboveClock = clockRect != null && inlineRect.centerY() < clockRect.centerY()
+
+                var minAllowedTopPx = edgePadPx
+                var maxAllowedBottomPx = safeBottomPx
+                if (clockRect != null) {
+                    if (isAboveClock) {
+                        maxAllowedBottomPx = minOf(maxAllowedBottomPx, clockRect.top - slotGap)
+                    } else {
+                        minAllowedTopPx = maxOf(minAllowedTopPx, clockRect.bottom + slotGap)
+                    }
+                }
+                if (gridRect != null) {
+                    if (gridRect.centerY() < inlineRect.centerY()) {
+                        minAllowedTopPx = maxOf(minAllowedTopPx, gridRect.bottom + slotGap)
+                    } else {
+                        maxAllowedBottomPx = minOf(maxAllowedBottomPx, gridRect.top - slotGap)
+                    }
+                }
+
+                val clampedTop = inlineRect.top.coerceIn(edgePadPx, safeBottomPx)
+                val effectiveSafeBottom = maxOf(clampedTop, safeBottomPx)
+                val clampedBottom = inlineRect.bottom.coerceIn(clampedTop, effectiveSafeBottom)
+                val targetTop = if (isAboveClock) {
+                    maxOf(minAllowedTopPx, clampedTop - extraRows * rowStepPx).coerceAtMost(clampedTop)
+                } else {
+                    clampedTop
+                }.coerceIn(edgePadPx, effectiveSafeBottom)
+                val effectiveMaxBottom = maxOf(clampedBottom, maxAllowedBottomPx)
+                val targetBottom = if (isAboveClock) {
+                    clampedBottom
+                } else {
+                    minOf(effectiveMaxBottom, clampedBottom + extraRows * rowStepPx).coerceAtLeast(clampedBottom)
+                }.coerceIn(targetTop, maxOf(targetTop, effectiveSafeBottom))
+                RectF(
+                    clampedLeft,
+                    targetTop,
+                    clampedRight,
+                    targetBottom
+                )
             }
-            val targetBottom = if (isAboveClock) {
-                inlineRect.bottom
-            } else {
-                minOf(maxAllowedBottomPx, inlineRect.bottom + extraRows * rowStepPx).coerceAtLeast(inlineRect.bottom)
-            }
-            RectF(
-                inlineRect.left,
-                targetTop,
-                inlineRect.right,
-                targetBottom
-            )
         }
     }
 
-    val detectedPlaceholdersAbove = remember(clockRect, gridRect, inlineRect, composition.widgetsAbove) {
-        val ref = gridRect ?: inlineRect
+    val effectiveGridRect = displayGridRect ?: gridRect
+    val effectiveInlineRect = displayInlineRect ?: inlineRect
+
+    val detectedPlaceholdersAbove = remember(clockRect, effectiveGridRect, effectiveInlineRect, composition.widgetsAbove) {
+        val ref = effectiveGridRect ?: effectiveInlineRect
         if (ref != null && clockRect != null) {
             ref.centerY() < clockRect.centerY()
         } else {
@@ -435,8 +493,8 @@ fun BoxScope.ItemOverlay(
 
     val placeholders = remember(
         clockRect,
-        gridRect,
-        inlineRect,
+        effectiveGridRect,
+        effectiveInlineRect,
         detectedPlaceholdersAbove,
         width,
         height,
@@ -452,8 +510,8 @@ fun BoxScope.ItemOverlay(
     ) {
         WidgetGrids.calculatePlaceholders(
             clockRect = clockRect,
-            gridRect = gridRect,
-            inlineRect = inlineRect,
+            gridRect = effectiveGridRect,
+            inlineRect = effectiveInlineRect,
             widgetsAbove = detectedPlaceholdersAbove,
             width = width,
             height = height,
@@ -485,11 +543,21 @@ fun BoxScope.ItemOverlay(
             displayInlineRect?.let { put(LockTarget.INLINE_GRID, it) }
         }
     }
-    val draggableRawRects = remember(clockRaw, gridRaw, inlineRaw) {
+    val draggableRawRects = remember(clockRaw, gridRaw, inlineRaw, displayGridRect, displayInlineRect, activeTarget, pad) {
         buildMap {
             clockRaw?.let { put(LockTarget.CLOCK, it) }
-            gridRaw?.let { put(LockTarget.WIDGET_GRID, it) }
-            inlineRaw?.let { put(LockTarget.INLINE_GRID, it) }
+            val activeGridRaw = if (activeTarget == LockTarget.WIDGET_GRID && displayGridRect != null) {
+                displayGridRect.unpadded(pad)
+            } else {
+                gridRaw
+            }
+            activeGridRaw?.let { put(LockTarget.WIDGET_GRID, it) }
+            val activeInlineRaw = if (activeTarget == LockTarget.INLINE_GRID && displayInlineRect != null) {
+                displayInlineRect.unpadded(pad)
+            } else {
+                inlineRaw
+            }
+            activeInlineRaw?.let { put(LockTarget.INLINE_GRID, it) }
         }
     }
     val shortcutObstacleBounds = remember(leftShortcutRect, rightShortcutRect, pad, frameLeft, frameTop, unit) {
@@ -538,6 +606,9 @@ fun BoxScope.ItemOverlay(
     val currentInlineRowsChange by rememberUpdatedState(onInlineRowsChange)
     val currentDragEnd by rememberUpdatedState(onDragEnd)
     val currentToggleWidgetsPosition by rememberUpdatedState(onToggleWidgetsPosition)
+    val currentItemBounds by rememberUpdatedState(itemBounds)
+    val currentGridWidgetIds by rememberUpdatedState(gridWidgetIds)
+    val currentSelectWidgetItem by rememberUpdatedState(onSelectWidgetItem)
 
     fun hitAt(position: Offset): Pair<LockTarget, ShortcutSlot?>? {
         if (!currentIsAod) {
@@ -744,8 +815,12 @@ fun BoxScope.ItemOverlay(
                                     val startRaw = resizeStartRawRect ?: resizeStartRect
                                     val rawW = startRaw.width().coerceAtLeast(minTouch)
                                     val rawH = startRaw.height().coerceAtLeast(minTouch)
-                                    val maxRightPx = (currentWidth - edgePadPx).coerceAtLeast(edgePadPx + minTouch)
-                                    val minLeftPx = edgePadPx
+                                    val frameMinLeftPx = currentFrameLeft + HORIZONTAL_EDGE * u
+                                    val frameMaxRightPx = currentFrameLeft + (1f - HORIZONTAL_EDGE) * u
+                                    val hasFrameSpan = currentWidth > edgePadPx * 2f && frameMaxRightPx > frameMinLeftPx + minTouch
+                                    val minLeftPx = if (hasFrameSpan) maxOf(edgePadPx, frameMinLeftPx) else edgePadPx
+                                    val maxRightPx = (if (hasFrameSpan) minOf(currentWidth - edgePadPx, frameMaxRightPx) else (currentWidth - edgePadPx))
+                                        .coerceAtLeast(minLeftPx + minTouch)
                                     val minTopPx = edgePadPx
                                     val maxBottomPx = currentSafeBottom.coerceAtLeast(minTopPx + minTouch)
                                     val hardMaxW = when {
@@ -946,7 +1021,7 @@ fun BoxScope.ItemOverlay(
                         val rawDx = totalPx.x / u + snapResult.dx
                         val rawDy = totalPx.y / u + snapResult.dy
                         val minY = (edgePadPx - fTop) / u
-                        val maxYBound = (currentHeight - edgePadPx - fTop) / u
+                        val maxYBound = (currentSafeBottom - fTop) / u
                         val stickyResult = WidgetGrids.solveStickyDrag(
                             activeTarget = hit,
                             startBounds = startBoundsByGroup,
@@ -1003,6 +1078,19 @@ fun BoxScope.ItemOverlay(
                         currentDragEnd()
                     } else if (!movedBeyondSlop) {
                         currentSelect(hit, hitSlot, hit != null)
+                        if (hit == LockTarget.WIDGET_GRID && unitAtDown > 0f) {
+                            val fx = (down.position.x - frameLeftAtDown) / unitAtDown
+                            val fy = (down.position.y - frameTopAtDown) / unitAtDown
+                            val tappedWidgetId = currentGridWidgetIds.firstOrNull { id ->
+                                currentItemBounds[id]?.let { b ->
+                                    fx in (b.left - 0.01f)..(b.right + 0.01f) &&
+                                        fy in (b.top - 0.01f)..(b.bottom + 0.01f)
+                                } == true
+                            }
+                            if (tappedWidgetId != null) {
+                                currentSelectWidgetItem(tappedWidgetId)
+                            }
+                        }
                     }
                 }
             }
@@ -1075,7 +1163,12 @@ fun BoxScope.ItemOverlay(
             allowHorizontalEdges = true,
             allowVerticalEdges = true,
             activeHandle = if (isSelected && activeResizing) activeResizeHandle else null,
-            animate = !activeDragging && !activeResizing
+            animate = !activeDragging && !activeResizing,
+            cellPadPx = pad,
+            colCellRatio = FaceGrid.CELL,
+            colGapRatio = FaceGrid.GAP,
+            rowCellRatio = FaceGrid.CELL,
+            rowGapRatio = FaceGrid.GAP
         )
     }
 
@@ -1091,7 +1184,10 @@ fun BoxScope.ItemOverlay(
             allowHorizontalEdges = false,
             allowVerticalEdges = true,
             activeHandle = if (isSelected && activeResizing) activeResizeHandle else null,
-            animate = !activeDragging && !activeResizing
+            animate = !activeDragging && !activeResizing,
+            cellPadPx = pad,
+            rowCellRatio = 0.08f,
+            rowGapRatio = FaceGrid.GAP
         )
     }
 
@@ -1124,10 +1220,11 @@ fun BoxScope.ItemOverlay(
         } else {
             composition.widgetsAbove
         }
-        val cx = ((activeWidgetRect.left + activeWidgetRect.right) / 2f)
-            .coerceIn(edgePadPx + btnRadius, (width - edgePadPx - btnRadius).coerceAtLeast(edgePadPx + btnRadius))
+        val minBtnX = edgePadPx + btnRadius
+        val maxBtnX = (width - edgePadPx - btnRadius).coerceAtLeast(minBtnX)
+        val cx = ((activeWidgetRect.left + activeWidgetRect.right) / 2f).coerceIn(minBtnX, maxBtnX)
         val minBtnY = edgePadPx + btnRadius
-        val maxBtnY = (safeBottomPx - btnRadius - with(density) { 4.dp.toPx() }).coerceAtLeast(minBtnY)
+        val maxBtnY = (height - edgePadPx - btnRadius).coerceAtLeast(minBtnY)
 
         val aboveBlockBottom = if (clockRect != null) {
             listOfNotNull(displayGridRect ?: gridPlaceholder, displayInlineRect ?: inlinePlaceholder)
@@ -1136,51 +1233,72 @@ fun BoxScope.ItemOverlay(
         } else {
             null
         }
-        val toggleObstacles = listOfNotNull(clockRect, displayGridRect, displayInlineRect, gridPlaceholder, inlinePlaceholder)
-        val candidateYs = buildList {
+        val shortcutToggleGap = btnGap * 0.5f
+        val toggleObstacles = listOfNotNull(
+            clockRect,
+            displayGridRect,
+            displayInlineRect,
+            gridPlaceholder,
+            inlinePlaceholder,
+            if (!isAod) leftShortcutRect?.padded(shortcutToggleGap) else null,
+            if (!isAod) rightShortcutRect?.padded(shortcutToggleGap) else null
+        )
+        val candidatePositions = buildList {
             if (actuallyWidgetsAbove) {
                 if (clockRect != null && clockRect.top > activeWidgetRect.bottom) {
-                    add((activeWidgetRect.bottom + clockRect.top) / 2f)
+                    add(Offset(cx, (activeWidgetRect.bottom + clockRect.top) / 2f))
                 }
                 if (clockRect != null && aboveBlockBottom != null && clockRect.top > aboveBlockBottom) {
-                    add((aboveBlockBottom + clockRect.top) / 2f)
+                    add(Offset(cx, (aboveBlockBottom + clockRect.top) / 2f))
                 }
-                add(activeWidgetRect.bottom + btnGap + btnRadius)
-                add(activeWidgetRect.top - btnGap - btnRadius)
-                add(topMostWidgetRect.top - btnGap - btnRadius)
+                add(Offset(cx, activeWidgetRect.bottom + btnGap + btnRadius))
+                add(Offset(cx, activeWidgetRect.top - btnGap - btnRadius))
+                add(Offset(cx, topMostWidgetRect.top - btnGap - btnRadius))
+                if (clockRect != null) {
+                    add(Offset(cx, clockRect.bottom + btnGap + btnRadius))
+                }
             } else {
-                add(activeWidgetRect.bottom + btnGap + btnRadius)
-                add(bottomMostWidgetRect.bottom + btnGap + btnRadius)
+                add(Offset(cx, activeWidgetRect.bottom + btnGap + btnRadius))
+                add(Offset(cx, bottomMostWidgetRect.bottom + btnGap + btnRadius))
                 if (clockRect != null && activeWidgetRect.top > clockRect.bottom) {
-                    add((clockRect.bottom + activeWidgetRect.top) / 2f)
+                    add(Offset(cx, (clockRect.bottom + activeWidgetRect.top) / 2f))
                 }
                 if (clockRect != null && topMostWidgetRect.top > clockRect.bottom) {
-                    add((clockRect.bottom + topMostWidgetRect.top) / 2f)
+                    add(Offset(cx, (clockRect.bottom + topMostWidgetRect.top) / 2f))
                 }
-                add(activeWidgetRect.top - btnGap - btnRadius)
-                add(topMostWidgetRect.top - btnGap - btnRadius)
+                add(Offset(cx, activeWidgetRect.top - btnGap - btnRadius))
+                add(Offset(cx, topMostWidgetRect.top - btnGap - btnRadius))
+                if (clockRect != null) {
+                    add(Offset(cx, clockRect.top - btnGap - btnRadius))
+                }
             }
+            val sideY = activeWidgetRect.centerY().coerceIn(minBtnY, maxBtnY)
+            add(Offset(activeWidgetRect.left - btnGap - btnRadius, sideY))
+            add(Offset(activeWidgetRect.right + btnGap + btnRadius, sideY))
         }
-        val validCy = candidateYs.firstOrNull { cy ->
-            cy in minBtnY..maxBtnY && toggleObstacles.none { obs ->
-                cx + btnRadius > obs.left + 1f &&
-                    cx - btnRadius < obs.right - 1f &&
-                    cy + btnRadius > obs.top + 1f &&
-                    cy - btnRadius < obs.bottom - 1f
-            }
+        fun btnOverlapArea(pos: Offset): Float {
+            val bRect = RectF(pos.x - btnRadius, pos.y - btnRadius, pos.x + btnRadius, pos.y + btnRadius)
+            return toggleObstacles.sumOf { obs -> rectOverlapArea(bRect, obs).toDouble() }.toFloat()
         }
-        val fallbackCy = if (actuallyWidgetsAbove && clockRect != null && clockRect.top > activeWidgetRect.bottom) {
-            (activeWidgetRect.bottom + clockRect.top) / 2f
-        } else if (actuallyWidgetsAbove && clockRect != null && aboveBlockBottom != null && clockRect.top > aboveBlockBottom) {
-            (aboveBlockBottom + clockRect.top) / 2f
-        } else {
-            activeWidgetRect.bottom + btnGap + btnRadius
-        }.coerceIn(minBtnY, maxBtnY)
+        val validPos = candidatePositions.firstOrNull { pos ->
+            pos.x in minBtnX..maxBtnX &&
+                pos.y in minBtnY..maxBtnY &&
+                toggleObstacles.none { obs ->
+                    pos.x + btnRadius > obs.left + 1f &&
+                        pos.x - btnRadius < obs.right - 1f &&
+                        pos.y + btnRadius > obs.top + 1f &&
+                        pos.y - btnRadius < obs.bottom - 1f
+                }
+        }
+        val bestFallback = validPos ?: candidatePositions
+            .map { pos -> Offset(pos.x.coerceIn(minBtnX, maxBtnX), pos.y.coerceIn(minBtnY, maxBtnY)) }
+            .minByOrNull(::btnOverlapArea)
+            ?: Offset(cx, (activeWidgetRect.bottom + btnGap + btnRadius).coerceIn(minBtnY, maxBtnY))
 
         GridPositionToggleButton(
             widgetsAbove = actuallyWidgetsAbove,
-            centerX = cx,
-            centerY = validCy ?: fallbackCy,
+            centerX = bestFallback.x,
+            centerY = bestFallback.y,
             onToggle = currentToggleWidgetsPosition
         )
     }
@@ -1241,7 +1359,7 @@ private fun LockscreenShortcutOrb(
     Box(
         modifier = Modifier
             .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
-            .size(with(density) { rect.width().toDp() }, with(density) { rect.height().toDp() })
+            .size(with(density) { rect.width().coerceAtLeast(0f).toDp() }, with(density) { rect.height().coerceAtLeast(0f).toDp() })
             .alpha(if (isEmpty && !selected) 0.72f else 1f)
             .clip(CircleShape)
             .background(fillColor)
@@ -1280,7 +1398,7 @@ private fun EmptySlotPill(
     Box(
         modifier = Modifier
             .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
-            .size(with(density) { rect.width().toDp() }, with(density) { rect.height().toDp() })
+            .size(with(density) { rect.width().coerceAtLeast(0f).toDp() }, with(density) { rect.height().coerceAtLeast(0f).toDp() })
             .defaultMinSize(minHeight = MIN_TOUCH_SIZE)
             .clip(shape)
             .background(fillColor)
@@ -1320,7 +1438,12 @@ private fun SelectionZoneFrame(
     allowHorizontalEdges: Boolean,
     allowVerticalEdges: Boolean,
     activeHandle: ResizeHandle?,
-    animate: Boolean
+    animate: Boolean,
+    cellPadPx: Float = 0f,
+    colCellRatio: Float = 1f,
+    colGapRatio: Float = 0f,
+    rowCellRatio: Float = 1f,
+    rowGapRatio: Float = 0f
 ) {
     val density = LocalDensity.current
     val onInk = OnInk
@@ -1370,9 +1493,10 @@ private fun SelectionZoneFrame(
     Canvas(
         Modifier
             .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-            .size(with(density) { boxW.toDp() }, with(density) { boxH.toDp() })
+            .size(with(density) { boxW.coerceAtLeast(0f).toDp() }, with(density) { boxH.coerceAtLeast(0f).toDp() })
     ) {
-        val corner = minOf(frameDraw.cornerRadiusMax, minOf(size.width, size.height) * 0.28f)
+        if (size.width <= 1f || size.height <= 1f) return@Canvas
+        val corner = maxOf(0f, minOf(frameDraw.cornerRadiusMax, minOf(size.width, size.height) * 0.28f))
         if (fillAlpha > 0f) {
             drawRoundRect(
                 color = onInk.copy(alpha = fillAlpha),
@@ -1396,25 +1520,43 @@ private fun SelectionZoneFrame(
 
         if (columns > 1 || rows > 1) {
             val gPad = frameDraw.gridPad
-            for (c in 1 until columns) {
-                val gx = size.width * c / columns
-                drawLine(
-                    color = frameColor.copy(alpha = 0.32f),
-                    start = Offset(gx, gPad),
-                    end = Offset(gx, size.height - gPad),
-                    strokeWidth = frameDraw.gridStrokeWidth,
-                    pathEffect = frameDraw.dash
-                )
+            if (columns > 1) {
+                val useInnerW = cellPadPx > 0f && size.width > cellPadPx * 2f + 1f && colCellRatio > 0f
+                val totalColUnits = columns * colCellRatio + (columns - 1) * colGapRatio
+                val innerW = size.width - cellPadPx * 2f
+                for (c in 1 until columns) {
+                    val gx = if (useInnerW && totalColUnits > 0f) {
+                        cellPadPx + innerW * ((c * colCellRatio + (c - 0.5f) * colGapRatio) / totalColUnits)
+                    } else {
+                        size.width * c / columns
+                    }
+                    drawLine(
+                        color = frameColor.copy(alpha = 0.32f),
+                        start = Offset(gx, gPad),
+                        end = Offset(gx, size.height - gPad),
+                        strokeWidth = frameDraw.gridStrokeWidth,
+                        pathEffect = frameDraw.dash
+                    )
+                }
             }
-            for (r in 1 until rows) {
-                val gy = size.height * r / rows
-                drawLine(
-                    color = frameColor.copy(alpha = 0.32f),
-                    start = Offset(gPad, gy),
-                    end = Offset(size.width - gPad, gy),
-                    strokeWidth = frameDraw.gridStrokeWidth,
-                    pathEffect = frameDraw.dash
-                )
+            if (rows > 1) {
+                val useInnerH = cellPadPx > 0f && size.height > cellPadPx * 2f + 1f && rowCellRatio > 0f
+                val totalRowUnits = rows * rowCellRatio + (rows - 1) * rowGapRatio
+                val innerH = size.height - cellPadPx * 2f
+                for (r in 1 until rows) {
+                    val gy = if (useInnerH && totalRowUnits > 0f) {
+                        cellPadPx + innerH * ((r * rowCellRatio + (r - 0.5f) * rowGapRatio) / totalRowUnits)
+                    } else {
+                        size.height * r / rows
+                    }
+                    drawLine(
+                        color = frameColor.copy(alpha = 0.32f),
+                        start = Offset(gPad, gy),
+                        end = Offset(size.width - gPad, gy),
+                        strokeWidth = frameDraw.gridStrokeWidth,
+                        pathEffect = frameDraw.dash
+                    )
+                }
             }
         }
 
@@ -1577,6 +1719,14 @@ private fun distinctRowCount(bounds: List<ItemBounds>): Int {
 
 private fun RectF.padded(pad: Float): RectF =
     RectF(left - pad, top - pad, right + pad, bottom + pad)
+
+private fun RectF.unpadded(pad: Float): RectF {
+    val l = left + pad
+    val r = right - pad
+    val t = top + pad
+    val b = bottom - pad
+    return if (l <= r && t <= b) RectF(l, t, r, b) else RectF(this)
+}
 
 private fun RectF.containsWithSlop(position: Offset, slop: Float): Boolean =
     position.x >= left - slop && position.x <= right + slop && position.y >= top - slop && position.y <= bottom + slop

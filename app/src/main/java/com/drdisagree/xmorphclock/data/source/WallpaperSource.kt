@@ -125,7 +125,10 @@ class WallpaperSource(private val context: Context) {
         lastLive = live
         val bitmap = (if (live) liveImage() else rootWallpaper()) ?: systemFallback() ?: return null
         withContext(Dispatchers.IO) {
-            cache.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, CACHE_QUALITY, it) }
+            runCatching {
+                cache.parentFile?.mkdirs()
+                cache.outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, CACHE_QUALITY, it) }
+            }
         }
         return bitmap
     }
@@ -208,11 +211,19 @@ class WallpaperSource(private val context: Context) {
         }
         var sample = 1
         while (target.width() / (sample * 2) >= screenWidth && target.height() / (sample * 2) >= screenHeight) sample *= 2
-        val decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
-        try {
-            decoder.decodeRegion(target, BitmapFactory.Options().apply { inSampleSize = sample })
-        } finally {
-            decoder.recycle()
+        return try {
+            val decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
+            try {
+                val safeTarget = Rect(target)
+                if (!safeTarget.intersect(full) || safeTarget.width() <= 0 || safeTarget.height() <= 0) {
+                    safeTarget.set(full)
+                }
+                decoder.decodeRegion(safeTarget, BitmapFactory.Options().apply { inSampleSize = sample })
+            } finally {
+                decoder.recycle()
+            }
+        } catch (_: Exception) {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }
     }
 
@@ -234,22 +245,23 @@ class WallpaperSource(private val context: Context) {
     }
 
     private fun zoomCrop(region: Rect, scale: Float): Rect {
-        if (scale <= 1f) return region
-        val width = (region.width() / scale).roundToInt()
-        val height = (region.height() / scale).roundToInt()
+        if (scale <= 1f || !scale.isFinite() || region.width() <= 0 || region.height() <= 0) return region
+        val width = (region.width() / scale).roundToInt().coerceIn(1, region.width())
+        val height = (region.height() / scale).roundToInt().coerceIn(1, region.height())
         val left = region.left + (region.width() - width) / 2
         val top = region.top + (region.height() - height) / 2
         return Rect(left, top, left + width, top + height)
     }
 
     private fun screenCrop(region: Rect, aspect: Float): Rect {
+        if (region.width() <= 0 || region.height() <= 0 || !aspect.isFinite() || aspect <= 0f) return region
         val regionAspect = region.width().toFloat() / region.height()
         return if (regionAspect > aspect) {
-            val width = (region.height() * aspect).roundToInt()
+            val width = (region.height() * aspect).roundToInt().coerceIn(1, region.width())
             val left = region.left + (region.width() - width) / 2
             Rect(left, region.top, left + width, region.bottom)
         } else {
-            val height = (region.width() / aspect).roundToInt()
+            val height = (region.width() / aspect).roundToInt().coerceIn(1, region.height())
             val top = region.top + (region.height() - height) / 2
             Rect(region.left, top, region.right, top + height)
         }
@@ -261,7 +273,11 @@ class WallpaperSource(private val context: Context) {
         val ranked = blocks.sortedWith(compareBy({ !it.contains(WALLPAPER_FLAG) }, { it.contains(INVISIBLE) }))
         return ranked.mapNotNull { layer ->
             TRANSFORM.find(layer)?.destructured?.let { (sx, sy, tx, ty) ->
-                WallpaperTransform(sx.toFloat(), sy.toFloat(), tx.toFloat(), ty.toFloat())
+                val sxf = sx.toFloatOrNull() ?: 1f
+                val syf = sy.toFloatOrNull() ?: 1f
+                val txf = tx.toFloatOrNull() ?: 0f
+                val tyf = ty.toFloatOrNull() ?: 0f
+                WallpaperTransform(sxf, syf, txf, tyf)
             }
         }
     }
@@ -305,8 +321,18 @@ class WallpaperSource(private val context: Context) {
     }
 
     private inline fun <T> withScreen(block: (Int, Int) -> T): T {
-        val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        return block(max(1, bounds.width()), max(1, bounds.height()))
+        val bounds = try {
+            context.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
+        } catch (_: Exception) {
+            null
+        }
+        val (w, h) = if (bounds != null) {
+            max(1, bounds.width()) to max(1, bounds.height())
+        } else {
+            val dm = context.resources.displayMetrics
+            max(1, dm.widthPixels) to max(1, dm.heightPixels)
+        }
+        return block(w, h)
     }
 
     private suspend fun systemFallback(): Bitmap? = withContext(Dispatchers.IO) {
@@ -317,7 +343,9 @@ class WallpaperSource(private val context: Context) {
         } catch (_: Exception) {
             null
         }
-        drawable?.takeIf { it.intrinsicWidth > 0 && it.intrinsicHeight > 0 }?.toBitmap()
+        runCatching {
+            drawable?.takeIf { it.intrinsicWidth > 0 && it.intrinsicHeight > 0 }?.toBitmap()
+        }.getOrNull()
     }
 }
 

@@ -42,7 +42,11 @@ class DepthStore(context: Context) {
     }
 
     fun loadPreview() {
-        if (subjectState.value == null && preview.isFile) subjectState.value = BitmapFactory.decodeFile(preview.path)
+        if (subjectState.value == null && preview.isFile) {
+            runCatching {
+                subjectState.value = BitmapFactory.decodeFile(preview.path)
+            }
+        }
         if (subjectState.value != null && settingsState.value.enabled) statusState.value = DepthStatus.READY
     }
 
@@ -70,7 +74,7 @@ class DepthStore(context: Context) {
     }
 
     fun setOpacity(opacity: Float) {
-        val value = opacity.coerceIn(0f, 1f)
+        val value = if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f
         prefs.edit { putFloat(PrefKeys.DEPTH_OPACITY, value) }
         settingsState.value = settingsState.value.copy(opacity = value)
         pushSettings()
@@ -83,12 +87,17 @@ class DepthStore(context: Context) {
     }
 
     fun save(key: String, previewSubject: Bitmap, lockSubject: Bitmap?) {
-        preview.outputStream().use { previewSubject.compress(Bitmap.CompressFormat.PNG, FULL_QUALITY, it) }
+        runCatching {
+            preview.parentFile?.mkdirs()
+            preview.outputStream().use { previewSubject.compress(Bitmap.CompressFormat.PNG, FULL_QUALITY, it) }
+        }
         subjectState.value = previewSubject
         statusState.value = DepthStatus.READY
-        val written = lockSubject != null && XposedServiceSource.writeFile(WallpaperContract.DEPTH_FILE) {
-            lockSubject.compress(Bitmap.CompressFormat.PNG, FULL_QUALITY, it)
-        }
+        val written = lockSubject != null && runCatching {
+            XposedServiceSource.writeFile(WallpaperContract.DEPTH_FILE) {
+                lockSubject.compress(Bitmap.CompressFormat.PNG, FULL_QUALITY, it)
+            }
+        }.getOrDefault(false)
         prefs.edit { putString(PrefKeys.DEPTH_KEY, key) }
         XposedServiceSource.edit {
             if (written) it.putLong(PrefKeys.DEPTH_STAMP, System.currentTimeMillis()) else it.remove(PrefKeys.DEPTH_STAMP)

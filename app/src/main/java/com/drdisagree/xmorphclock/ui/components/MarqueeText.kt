@@ -50,10 +50,11 @@ fun MarqueeText(text: String, style: TextStyle, color: Color, modifier: Modifier
     val endFade by animateFloatAsState(if (overflowing) 1f else 0f, tween(FADE_MS), label = "marqueeEnd")
     LaunchedEffect(overflowing, textWidth, gap) {
         offset.snapTo(0f)
-        if (!overflowing) return@LaunchedEffect
+        if (!overflowing || speed <= 0f || distance <= 0f || !distance.isFinite()) return@LaunchedEffect
         delay(INITIAL_DELAY_MS)
+        val durationMs = ((distance / speed) * MILLIS).toInt().coerceAtLeast(1)
         while (true) {
-            offset.animateTo(distance, tween((distance / speed * MILLIS).toInt(), easing = LinearEasing))
+            offset.animateTo(distance, tween(durationMs, easing = LinearEasing))
             offset.snapTo(0f)
             delay(REPEAT_DELAY_MS)
         }
@@ -72,20 +73,20 @@ fun MarqueeText(text: String, style: TextStyle, color: Color, modifier: Modifier
             }
             .drawWithContent {
                 drawContent()
-                if (!needsFadeLayer) return@drawWithContent
-                val length = edge.coerceAtMost(size.width / 2f)
+                if (!needsFadeLayer || size.width <= 0f) return@drawWithContent
+                val length = edge.coerceAtMost(size.width / 2f).coerceAtLeast(0.01f)
                 val travelled = offset.value
                 val startFade = if (overflowing) (minOf(travelled, distance - travelled) / length).coerceIn(0f, 1f) else 0f
                 val leading = if (rtl) endFade else startFade
                 val trailing = if (rtl) startFade else endFade
-                if (leading > 0f) {
+                if (leading > 0f && length > 0.05f) {
                     drawRect(
                         Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 1f - leading), Color.Black), 0f, length),
                         size = Size(length, size.height),
                         blendMode = BlendMode.DstIn
                     )
                 }
-                if (trailing > 0f) {
+                if (trailing > 0f && length > 0.05f) {
                     drawRect(
                         Brush.horizontalGradient(listOf(Color.Black, Color.Black.copy(alpha = 1f - trailing)), size.width - length, size.width),
                         topLeft = Offset(size.width - length, 0f),

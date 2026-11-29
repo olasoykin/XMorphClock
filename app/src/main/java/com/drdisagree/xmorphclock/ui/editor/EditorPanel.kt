@@ -106,7 +106,8 @@ fun EditorPanel(
     modifier: Modifier = Modifier,
     sheetHandle: Boolean = false,
     onSheetDrag: (Boolean) -> Unit = {},
-    onSheetTap: () -> Unit = {}
+    onSheetTap: () -> Unit = {},
+    onGridFull: () -> Unit = {}
 ) {
     val face = state.face ?: return
     val threshold = with(LocalDensity.current) { SHEET_DRAG.toPx() }
@@ -171,9 +172,9 @@ fun EditorPanel(
         ) { id ->
             val target = id?.let { FaceEditor.layer(face, it) }
             when {
-                id != null && ItemGroups.isGroup(id) -> GroupSettings(state, id, viewModel)
+                id != null && ItemGroups.isGroup(id) -> GroupSettings(state, id, viewModel, onGridFull)
                 target == null -> EmptyHint()
-                else -> ElementSettings(state, target, viewModel, onPlayChange, onPickColor, onPickIcon, onPickFont)
+                else -> ElementSettings(state, target, viewModel, onPlayChange, onPickColor, onPickIcon, onPickFont, onGridFull)
             }
         }
     }
@@ -214,7 +215,8 @@ private fun ElementSettings(
     onPlayChange: () -> Unit,
     onPickColor: (ColorTarget) -> Unit,
     onPickIcon: () -> Unit,
-    onPickFont: () -> Unit
+    onPickFont: () -> Unit,
+    onGridFull: () -> Unit
 ) {
     val list = rememberScrollState()
     Column(
@@ -226,6 +228,17 @@ private fun ElementSettings(
     ) {
         PanelTitle(stringResource(R.string.panel_element), if (layer.isSymbolLayer && layer.type == FaceLayerType.TEXT) stringResource(R.string.element_icon) else layerLabel(layer))
         val itemKey = viewModel.standaloneKey(layer.id)
+        val itemId = itemKey?.let(ItemGroups::itemId)
+        val gridSize = if (state.scope != EditScope.AOD && itemId != null) viewModel.widgetGridSize(itemId) else null
+        if (itemId != null && gridSize != null) {
+            WidgetGridSizeSection(
+                currentSpan = gridSize.first,
+                currentRowSpan = gridSize.second,
+                onSelectSize = { span, rowSpan ->
+                    if (!viewModel.setWidgetGridSize(itemId, span, rowSpan)) onGridFull()
+                }
+            )
+        }
         if (!(layer.isImage && state.scope == EditScope.AOD)) {
             val shown = itemKey?.let { viewModel.groupVisible(it, state.scope) } ?: viewModel.elementVisible(layer.id)
             val setShown: (Boolean) -> Unit = { visible ->
@@ -401,7 +414,12 @@ private fun sourceLabel(source: GaugeSource): Int = when (source) {
 
 
 @Composable
-private fun GroupSettings(state: EditorUiState, key: String, viewModel: EditorViewModel) {
+private fun GroupSettings(
+    state: EditorUiState,
+    key: String,
+    viewModel: EditorViewModel,
+    onGridFull: () -> Unit
+) {
     val list = rememberScrollState()
     Column(
         Modifier
@@ -411,6 +429,17 @@ private fun GroupSettings(state: EditorUiState, key: String, viewModel: EditorVi
             .padding(bottom = 16.dp)
     ) {
         PanelTitle(stringResource(R.string.panel_item), viewModel.groupName(key))
+        val itemId = ItemGroups.itemId(key)
+        val gridSize = if (state.scope != EditScope.AOD && itemId != null) viewModel.widgetGridSize(itemId) else null
+        if (itemId != null && gridSize != null) {
+            WidgetGridSizeSection(
+                currentSpan = gridSize.first,
+                currentRowSpan = gridSize.second,
+                onSelectSize = { span, rowSpan ->
+                    if (!viewModel.setWidgetGridSize(itemId, span, rowSpan)) onGridFull()
+                }
+            )
+        }
         val layers = viewModel.groupLayers(key)
         if (state.scope != EditScope.AOD) {
             layers.filter { it.type == FaceLayerType.TEXT && !it.isSymbolLayer }.forEach { TextSection(it, viewModel) }
@@ -453,6 +482,30 @@ private fun GroupSettings(state: EditorUiState, key: String, viewModel: EditorVi
             exit = fadeOut(tween(160)) + shrinkVertically(tween(280))
         ) {
             ActionRow(stringResource(R.string.action_reset), Negative) { viewModel.resetGroup(key) }
+        }
+    }
+}
+
+@Composable
+private fun WidgetGridSizeSection(
+    currentSpan: Int,
+    currentRowSpan: Int,
+    onSelectSize: (Int, Int) -> Unit
+) {
+    EditorBlock(
+        title = stringResource(R.string.label_grid_size),
+        value = stringResource(R.string.widget_size_option, currentSpan, currentRowSpan)
+    ) {
+        TileRow {
+            items(WIDGET_SIZE_OPTIONS, key = { "${it.first}x${it.second}" }) { (span, rowSpan) ->
+                val isCurrent = currentSpan == span && currentRowSpan == rowSpan
+                TextTile(
+                    text = stringResource(R.string.widget_size_option, span, rowSpan),
+                    selected = isCurrent,
+                    onClick = { onSelectSize(span, rowSpan) },
+                    width = GRID_SIZE_TILE_WIDTH
+                )
+            }
         }
     }
 }
@@ -1127,3 +1180,13 @@ private val ALARM_TYPES = setOf(FaceLayerType.ALARM_TIME, FaceLayerType.ALARM_IC
 private val HOUR_SLOTS = listOf(1, 2, 3, 4, 5, 6, 9, 12)
 private const val MAX_EMS = 30f
 private const val MIN_EMS = 1f
+private val GRID_SIZE_TILE_WIDTH = 72.dp
+private val WIDGET_SIZE_OPTIONS = listOf(
+    1 to 1,
+    2 to 1,
+    1 to 2,
+    2 to 2,
+    4 to 1,
+    4 to 2,
+    4 to 4
+)

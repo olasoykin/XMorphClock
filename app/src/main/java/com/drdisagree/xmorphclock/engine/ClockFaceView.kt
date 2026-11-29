@@ -73,8 +73,10 @@ import com.drdisagree.xmorphclock.engine.render.Placement
 import com.drdisagree.xmorphclock.engine.render.TextTokens
 import com.drdisagree.xmorphclock.engine.render.WordPhrases
 import com.drdisagree.xmorphclock.engine.render.linear
+import com.drdisagree.xmorphclock.engine.render.sumFloats
 import com.drdisagree.xmorphclock.engine.render.withRomanNumerals
 import java.util.Calendar
+import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -206,6 +208,8 @@ class ClockFaceView(
     private val backdropSrcRect = RectF()
     private var layerIndexById: Map<String, Int> = buildLayerIndex(face)
     private val outlinePaths = LinkedHashMap<OutlineKey, Path>(MAX_OUTLINE_PATHS, 0.75f, true)
+    private val timeGlassPaths = LinkedHashMap<String, Path>(MAX_TIME_GLASS_PATHS, 0.75f, true)
+    private val cardRimShaders = LinkedHashMap<Long, LinearGradient>(MAX_RIM_SHADERS, 0.75f, true)
     private var morphFrom: Map<String, Placement>? = null
     private var morphStart = 0L
     private val drawMatrix = Matrix()
@@ -311,6 +315,8 @@ class ClockFaceView(
     private var largeFrames: Map<String, Placement>? = null
     private var aodSmallFrames: Map<String, Placement>? = null
     private var aodLargeFrames: Map<String, Placement>? = null
+    private val measureCache = IdentityHashMap<FaceNode, Box>()
+    private var measureCacheWidth = -1f
     private var transitionWidth = -1f
     private var transitionProgress = -1f
     private var transitionPalette = -1
@@ -432,7 +438,10 @@ class ClockFaceView(
 
         if (relayout) requestLayout()
         if (textChanged || relayout) invalidate()
-        if (isAttachedToWindow && importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO) {
+        if ((textChanged || relayout || contentDescription == null) &&
+            isAttachedToWindow &&
+            importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO
+        ) {
             describe(calendar)
         }
     }
@@ -521,12 +530,22 @@ class ClockFaceView(
     }
 
     private fun syncIdle() {
-        val idle = face.layers.filter { it.hideIdle && FaceValues.isIdle(it, data) }.mapTo(HashSet()) { groupOf(it.id) }
+        if (idleGroups.isEmpty() && idleFades.isEmpty() && face.layers.none { it.hideIdle }) return
+        val idle = HashSet<String>()
+        for (i in face.layers.indices) {
+            val layer = face.layers[i]
+            if (layer.hideIdle && FaceValues.isIdle(layer, data)) {
+                idle.add(groupOf(layer.id))
+            }
+        }
         if (idle == idleGroups) return
         idleGroups = idle
         layoutRevision++
         val now = SystemClock.uptimeMillis()
-        face.layers.mapTo(HashSet()) { groupOf(it.id) }.forEach { group ->
+        val seenGroups = HashSet<String>(face.layers.size)
+        for (i in face.layers.indices) {
+            val group = groupOf(face.layers[i].id)
+            if (!seenGroups.add(group)) continue
             val target = if (group in idle) 0f else 1f
             idleFades.getOrPut(group) { IdleFade(target) }.moveTo(target, now)
         }
@@ -543,16 +562,17 @@ class ClockFaceView(
         var animating = false
         var order = 0
         var idleMoving = false
+        val baseAwake = awakeOf(0)
         backdropReveal = revealOf(now)
         if (backdropReveal < 1f && revealStart > 0L) animating = true
 
         fun drawLayer(index: Int, layer: FaceLayer) {
             val text = texts[index] ?: return
             val placement = placement(index, width) ?: return
-            val widthRatio = placement.advances.sum()
+            val widthRatio = placement.widthRatio
 
-            val hide = if (layer.sleepStyle.hide) awakeOf(0) else 1f
-            val sleepAwake = awakeOf(0)
+            val hide = if (layer.sleepStyle.hide) baseAwake else 1f
+            val sleepAwake = baseAwake
             val idle = idleFades[groupOf(layer.id)]
             val idleAlpha = idle?.value(now) ?: 1f
             if (idle != null && idleAlpha != idle.target) idleMoving = true
@@ -607,12 +627,11 @@ class ClockFaceView(
                 if (rotation != 0f) drawMatrix.postRotate(rotation, pivotX, pivotY)
                 drawMatrix.postTranslate(placement.left, baseline)
                 drawingEffect = placement.effect
-                val awake = awakeOf(0)
                 when (layer.type) {
-                    FaceLayerType.CARD -> drawCard(canvas, layer, widthRatio, placement.capRatio, color, alpha, outlineOf(layer, awake), awake, placement.size)
+                    FaceLayerType.CARD -> drawCard(canvas, layer, widthRatio, placement.capRatio, color, alpha, outlineOf(layer, baseAwake), baseAwake, placement.size)
                     FaceLayerType.IMAGE -> drawImage(canvas, layer, widthRatio, placement.capRatio, alpha)
                     FaceLayerType.MEDIA_ART -> if (drawArt(canvas, layer, widthRatio, placement.capRatio, color, alpha, now)) animating = true
-                    else -> drawGauge(canvas, layer, widthRatio, placement.capRatio, color, alpha, weightOf(layer, placement.weight, awake))
+                    else -> drawGauge(canvas, layer, widthRatio, placement.capRatio, color, alpha, weightOf(layer, placement.weight, baseAwake))
                 }
                 canvas.restore()
                 return
@@ -636,80 +655,174 @@ class ClockFaceView(
             drawingEffect = placement.effect
 
             if (layer.isTime) {
-                var x = 0f
                 val glassUnion = placement.effect == FaceTextEffect.GLASS
+                var anyDigitChanging = false
+                if (starts != null && previous != null) {
+                    for (charIndex in text.indices) {
+                        val start = starts.getOrNull(charIndex) ?: 0L
+                        val change = if (start == 0L) 1f else ((now - start).toFloat() / CHANGE_DURATION).coerceIn(0f, 1f)
+                        val old = previous.getOrNull(charIndex)
+                        if (change < 1f && old != null && old != text[charIndex]) {
+                            anyDigitChanging = true
+                            break
+                        }
+                    }
+                }
                 var glassAlpha = 0f
                 var glassOutline = 0f
-                var glassTypeface: Typeface? = null
                 var glassAwake = 0f
                 var glassCount = 0
-                if (glassUnion) {
-                    glassRun.rewind()
+                var cachedGlassPath: Path? = null
+                var cachedGlassKey: String? = null
+                if (glassUnion && !anyDigitChanging && text.isNotEmpty()) {
+                    var x = 0f
                     glassKey.setLength(0)
-                }
-                text.forEachIndexed { charIndex, char ->
-                    val advance = placement.advances.getOrElse(charIndex) { 0f } * BASE_SIZE
-                    val glyphAdvance = if (charIndex < text.lastIndex) {
-                        advance - placement.tracking * BASE_SIZE
-                    } else {
-                        advance
-                    }
-                    val center = x + glyphAdvance / 2f
-                    val awake = awakeOf(order + charIndex)
-                    val weight = weightOf(layer, placement.weight, awake)
-                    val outline = outlineOf(layer, awake)
-                    val axes = axesOf(layer, placement, awake)
-                    val start = starts?.getOrNull(charIndex) ?: 0L
-                    val change = if (start == 0L) 1f else ((now - start).toFloat() / CHANGE_DURATION)
-                        .coerceIn(0f, 1f)
-                    val old = previous?.getOrNull(charIndex)
-
-                    if (change < 1f && old != null && old != char) {
-                        animating = true
-                        drawChange(
-                            canvas, old.toString(), char.toString(), center, change, layer, weight, axes,
-                            alpha, outline, color, placement.size, Paint.Align.CENTER, advance,
-                            placement.capRatio * BASE_SIZE, awake
-                        )
-                    } else if (glassUnion) {
-                        val typeface = FaceFont.typeface(fontOf(layer), weight.roundToInt(), axes.width, axes.height)
-                        outlinePaint.typeface = typeface
-                        outlinePaint.textAlign = Paint.Align.CENTER
-                        glassPath.set(outlinePathOf(char.toString(), typeface, Paint.Align.CENTER))
-                        glassPath.offset(center, 0f)
-                        glassRun.op(glassPath, Path.Op.UNION)
+                    for (charIndex in text.indices) {
+                        val char = text[charIndex]
+                        val advance = placement.advances.getOrElse(charIndex) { 0f } * BASE_SIZE
+                        val glyphAdvance = if (charIndex < text.lastIndex) advance - placement.tracking * BASE_SIZE else advance
+                        val center = x + glyphAdvance / 2f
+                        val awake = awakeOf(order + charIndex)
+                        val weight = weightOf(layer, placement.weight, awake)
+                        val outline = outlineOf(layer, awake)
+                        val axes = axesOf(layer, placement, awake)
                         glassKey.append(char).append(weight.roundToInt()).append(',').append(axes.width).append(',')
                             .append(axes.height).append(',').append(center.roundToInt()).append(';')
                         glassAlpha = max(glassAlpha, alpha)
                         glassOutline = max(glassOutline, outline)
                         glassAwake += awake
                         glassCount++
-                        glassTypeface = typeface
-                    } else {
-                        drawText(canvas, char.toString(), center, 0f, layer, weight, axes, alpha, outline, color, placement.size, Paint.Align.CENTER, awake)
+                        x += advance
                     }
-                    x += advance
+                    val runKey = glassKey.toString()
+                    val cacheLookupKey = "${layer.id}|${fontOf(layer)}|$runKey"
+                    val hit = timeGlassPaths[cacheLookupKey]
+                    if (hit != null) {
+                        cachedGlassPath = hit
+                        cachedGlassKey = runKey
+                    } else {
+                        glassRun.rewind()
+                        var ux = 0f
+                        for (charIndex in text.indices) {
+                            val char = text[charIndex]
+                            val advance = placement.advances.getOrElse(charIndex) { 0f } * BASE_SIZE
+                            val glyphAdvance = if (charIndex < text.lastIndex) advance - placement.tracking * BASE_SIZE else advance
+                            val center = ux + glyphAdvance / 2f
+                            val awake = awakeOf(order + charIndex)
+                            val weight = weightOf(layer, placement.weight, awake)
+                            val axes = axesOf(layer, placement, awake)
+                            val typeface = FaceFont.typeface(fontOf(layer), weight.roundToInt(), axes.width, axes.height)
+                            outlinePaint.typeface = typeface
+                            outlinePaint.textAlign = Paint.Align.CENTER
+                            glassPath.set(outlinePathOf(char.toString(), typeface, Paint.Align.CENTER))
+                            glassPath.offset(center, 0f)
+                            glassRun.op(glassPath, Path.Op.UNION)
+                            ux += advance
+                        }
+                        if (!glassRun.isEmpty) {
+                            if (timeGlassPaths.size >= MAX_TIME_GLASS_PATHS) {
+                                val it = timeGlassPaths.entries.iterator()
+                                if (it.hasNext()) {
+                                    it.next()
+                                    it.remove()
+                                }
+                            }
+                            val stored = Path(glassRun)
+                            timeGlassPaths[cacheLookupKey] = stored
+                            cachedGlassPath = stored
+                            cachedGlassKey = runKey
+                        }
+                    }
                 }
-                if (glassUnion && glassTypeface != null && !glassRun.isEmpty) {
+                if (cachedGlassPath != null && cachedGlassKey != null) {
                     val baseAlpha = Color.alpha(color) * glassAlpha
                     val reveal = (if (glassCount > 0) glassAwake / glassCount else 1f) * backdropReveal
                     if (reveal < 1f) {
                         glassFill.shader = null
                         inked(glassFill, color, (baseAlpha * (1f - glassOutline) * (1f - reveal)).roundToInt())
-                        canvas.drawPath(glassRun, glassFill)
+                        canvas.drawPath(cachedGlassPath, glassFill)
                         uninked(glassFill)
                     }
-                    drawGlassPath(canvas, glassRun, glassKey.toString(), color, baseAlpha * (1f - glassOutline) * reveal, tintOf(layer, FaceTextEffect.GLASS))
+                    drawGlassPath(canvas, cachedGlassPath, cachedGlassKey, color, baseAlpha * (1f - glassOutline) * reveal, tintOf(layer, FaceTextEffect.GLASS))
                     if (glassOutline > 0f) {
-                        outlinePaint.strokeWidth = layer.outlineWidth * resources.displayMetrics.density * BASE_SIZE / placement.size
+                        val safeSize = placement.size.takeIf { it > 0f } ?: BASE_SIZE
+                        outlinePaint.strokeWidth = layer.outlineWidth * resources.displayMetrics.density * BASE_SIZE / safeSize
                         inked(outlinePaint, color, (baseAlpha * glassOutline).roundToInt())
-                        canvas.drawPath(glassRun, outlinePaint)
+                        canvas.drawPath(cachedGlassPath, outlinePaint)
                         uninked(outlinePaint)
+                    }
+                } else {
+                    var x = 0f
+                    var glassTypeface: Typeface? = null
+                    if (glassUnion) {
+                        glassRun.rewind()
+                        glassKey.setLength(0)
+                    }
+                    text.forEachIndexed { charIndex, char ->
+                        val advance = placement.advances.getOrElse(charIndex) { 0f } * BASE_SIZE
+                        val glyphAdvance = if (charIndex < text.lastIndex) {
+                            advance - placement.tracking * BASE_SIZE
+                        } else {
+                            advance
+                        }
+                        val center = x + glyphAdvance / 2f
+                        val awake = awakeOf(order + charIndex)
+                        val weight = weightOf(layer, placement.weight, awake)
+                        val outline = outlineOf(layer, awake)
+                        val axes = axesOf(layer, placement, awake)
+                        val start = starts?.getOrNull(charIndex) ?: 0L
+                        val change = if (start == 0L) 1f else ((now - start).toFloat() / CHANGE_DURATION)
+                            .coerceIn(0f, 1f)
+                        val old = previous?.getOrNull(charIndex)
+
+                        if (change < 1f && old != null && old != char) {
+                            animating = true
+                            drawChange(
+                                canvas, old.toString(), char.toString(), center, change, layer, weight, axes,
+                                alpha, outline, color, placement.size, Paint.Align.CENTER, advance,
+                                placement.capRatio * BASE_SIZE, awake
+                            )
+                        } else if (glassUnion) {
+                            val typeface = FaceFont.typeface(fontOf(layer), weight.roundToInt(), axes.width, axes.height)
+                            outlinePaint.typeface = typeface
+                            outlinePaint.textAlign = Paint.Align.CENTER
+                            glassPath.set(outlinePathOf(char.toString(), typeface, Paint.Align.CENTER))
+                            glassPath.offset(center, 0f)
+                            glassRun.op(glassPath, Path.Op.UNION)
+                            glassKey.append(char).append(weight.roundToInt()).append(',').append(axes.width).append(',')
+                                .append(axes.height).append(',').append(center.roundToInt()).append(';')
+                            glassAlpha = max(glassAlpha, alpha)
+                            glassOutline = max(glassOutline, outline)
+                            glassAwake += awake
+                            glassCount++
+                            glassTypeface = typeface
+                        } else {
+                            drawText(canvas, char.toString(), center, 0f, layer, weight, axes, alpha, outline, color, placement.size, Paint.Align.CENTER, awake)
+                        }
+                        x += advance
+                    }
+                    if (glassUnion && glassTypeface != null && !glassRun.isEmpty) {
+                        val baseAlpha = Color.alpha(color) * glassAlpha
+                        val reveal = (if (glassCount > 0) glassAwake / glassCount else 1f) * backdropReveal
+                        if (reveal < 1f) {
+                            glassFill.shader = null
+                            inked(glassFill, color, (baseAlpha * (1f - glassOutline) * (1f - reveal)).roundToInt())
+                            canvas.drawPath(glassRun, glassFill)
+                            uninked(glassFill)
+                        }
+                        drawGlassPath(canvas, glassRun, glassKey.toString(), color, baseAlpha * (1f - glassOutline) * reveal, tintOf(layer, FaceTextEffect.GLASS))
+                        if (glassOutline > 0f) {
+                            val safeSize = placement.size.takeIf { it > 0f } ?: BASE_SIZE
+                            outlinePaint.strokeWidth = layer.outlineWidth * resources.displayMetrics.density * BASE_SIZE / safeSize
+                            inked(outlinePaint, color, (baseAlpha * glassOutline).roundToInt())
+                            canvas.drawPath(glassRun, outlinePaint)
+                            uninked(outlinePaint)
+                        }
                     }
                 }
                 order += text.length
             } else {
-                val awake = awakeOf(0)
+                val awake = baseAwake
                 val weight = weightOf(layer, placement.weight, awake)
                 val outline = outlineOf(layer, awake)
                 val axes = axesOf(layer, placement, awake)
@@ -765,9 +878,13 @@ class ClockFaceView(
 
     private fun snapshot(): Map<String, Placement> {
         val width = width.toFloat()
-        return face.layers.mapIndexedNotNull { index, layer ->
-            placement(index, width)?.let { layer.id to it }
-        }.toMap()
+        val out = HashMap<String, Placement>(face.layers.size)
+        for (i in face.layers.indices) {
+            val layer = face.layers[i]
+            val p = placement(i, width) ?: continue
+            out[layer.id] = p
+        }
+        return out
     }
 
     private fun morph(id: String, target: Placement): Placement {
@@ -779,28 +896,34 @@ class ClockFaceView(
         return blend(source, target, t)
     }
 
-    private fun blend(from: Placement, to: Placement, t: Float): Placement = Placement(
-        left = lerp(from.left, to.left, t),
-        top = lerp(from.top, to.top, t),
-        size = lerp(from.size, to.size, t),
-        alpha = lerp(from.alpha, to.alpha, t),
-        rotation = lerp(from.rotation, to.rotation, t),
-        capRatio = lerp(from.capRatio, to.capRatio, t),
-        advances = FloatArray(to.advances.size) { i -> lerp(from.advances.getOrElse(i) { 0f }, to.advances[i], t) },
-        widthAxis = lerp(from.widthAxis, to.widthAxis, t),
-        heightAxis = lerp(from.heightAxis, to.heightAxis, t),
-        tracking = lerp(from.tracking, to.tracking, t),
-        weight = lerp(from.weight, to.weight, t),
-        color = ColorUtils.blendARGB(from.color, to.color, t),
-        lineHeight = lerp(from.lineHeight, to.lineHeight, t),
-        stretch = lerp(from.stretch, to.stretch, t),
-        stretchX = lerp(from.stretchX, to.stretchX, t),
-        effect = if (t < EFFECT_SWITCH) from.effect else to.effect,
-        hidden = to.hidden,
-        tiltX = lerp(from.tiltX, to.tiltX, t),
-        tiltY = lerp(from.tiltY, to.tiltY, t),
-        drop = lerp(from.drop, to.drop, t)
-    )
+    private fun blend(from: Placement, to: Placement, t: Float): Placement {
+        if (t <= 0f && from.hidden == to.hidden) return from
+        if (t >= 1f) return to
+        val advances = FloatArray(to.advances.size) { i -> lerp(from.advances.getOrElse(i) { 0f }, to.advances[i], t) }
+        return Placement(
+            left = lerp(from.left, to.left, t),
+            top = lerp(from.top, to.top, t),
+            size = lerp(from.size, to.size, t),
+            alpha = lerp(from.alpha, to.alpha, t),
+            rotation = lerp(from.rotation, to.rotation, t),
+            capRatio = lerp(from.capRatio, to.capRatio, t),
+            advances = advances,
+            widthAxis = lerp(from.widthAxis, to.widthAxis, t),
+            heightAxis = lerp(from.heightAxis, to.heightAxis, t),
+            tracking = lerp(from.tracking, to.tracking, t),
+            weight = lerp(from.weight, to.weight, t),
+            color = ColorUtils.blendARGB(from.color, to.color, t),
+            lineHeight = lerp(from.lineHeight, to.lineHeight, t),
+            stretch = lerp(from.stretch, to.stretch, t),
+            stretchX = lerp(from.stretchX, to.stretchX, t),
+            effect = if (t < EFFECT_SWITCH) from.effect else to.effect,
+            hidden = to.hidden,
+            tiltX = lerp(from.tiltX, to.tiltX, t),
+            tiltY = lerp(from.tiltY, to.tiltY, t),
+            drop = lerp(from.drop, to.drop, t),
+            widthRatio = sumFloats(advances)
+        )
+    }
 
     private fun drawChange(
         canvas: Canvas,
@@ -945,12 +1068,12 @@ class ClockFaceView(
             val sticker = colorOf(layer.stroke)
             val borderInk = drawingBorderInk
             if (borderInk == null) {
-                stickerPaint.color = ColorUtils.setAlphaComponent(sticker, (Color.alpha(sticker) * alpha * fill * awake).roundToInt())
+                stickerPaint.color = safeColorAlpha(sticker, Color.alpha(sticker) * alpha * fill * awake)
             } else {
                 inkMatrix.setTranslate(-x, -y)
                 borderInk.setLocalMatrix(inkMatrix)
                 stickerPaint.shader = borderInk
-                stickerPaint.color = ColorUtils.setAlphaComponent(Color.WHITE, (OPAQUE * alpha * fill * awake).roundToInt())
+                stickerPaint.color = safeColorAlpha(Color.WHITE, OPAQUE * alpha * fill * awake)
             }
             val path = ringPathOf(text, typeface, align, layer.strokeWidth * BASE_SIZE * 2f)
             canvas.withTranslation(x, y) { drawPath(path, stickerPaint) }
@@ -983,7 +1106,7 @@ class ClockFaceView(
                     if (shader != null) {
                         paint.shader = shader
                         paint.colorFilter = blendFilter
-                        paint.color = ColorUtils.setAlphaComponent(Color.WHITE, (baseAlpha * fill * clear).roundToInt())
+                        paint.color = safeColorAlpha(Color.WHITE, baseAlpha * fill * clear)
                         canvas.drawText(text, x, y, paint)
                         paint.colorFilter = null
                         paint.shader = null
@@ -1008,7 +1131,8 @@ class ClockFaceView(
         if (outline > 0f) {
             outlinePaint.typeface = typeface
             outlinePaint.textAlign = align
-            outlinePaint.strokeWidth = layer.outlineWidth * density * BASE_SIZE / size
+            val safeSize = size.takeIf { it > 0f } ?: BASE_SIZE
+            outlinePaint.strokeWidth = layer.outlineWidth * density * BASE_SIZE / safeSize
             inked(outlinePaint, color, (baseAlpha * outline).roundToInt(), x, y)
             val path = outlinePathOf(text, typeface, align)
             canvas.withTranslation(x, y) { drawPath(path, outlinePaint) }
@@ -1128,16 +1252,28 @@ class ClockFaceView(
         return shader
     }
 
+    private fun safeAlpha(value: Float): Int =
+        if (value.isFinite()) value.roundToInt().coerceIn(0, 255) else 0
+
+    private fun safeAlpha(value: Int): Int = value.coerceIn(0, 255)
+
+    private fun safeColorAlpha(color: Int, alpha: Int): Int =
+        ColorUtils.setAlphaComponent(color, safeAlpha(alpha))
+
+    private fun safeColorAlpha(color: Int, alpha: Float): Int =
+        ColorUtils.setAlphaComponent(color, safeAlpha(alpha))
+
     private fun inked(target: Paint, color: Int, alpha: Int, dx: Float = 0f, dy: Float = 0f) {
         val ink = drawingInk
+        val safeA = safeAlpha(alpha)
         if (ink == null) {
-            target.color = ColorUtils.setAlphaComponent(color, alpha)
+            target.color = safeColorAlpha(color, safeA)
             return
         }
         inkMatrix.setTranslate(-dx, -dy)
         ink.setLocalMatrix(inkMatrix)
         target.shader = ink
-        target.color = ColorUtils.setAlphaComponent(Color.WHITE, alpha)
+        target.color = safeColorAlpha(Color.WHITE, safeA)
     }
 
     private fun uninked(target: Paint) {
@@ -1175,6 +1311,7 @@ class ClockFaceView(
     private fun drawArtLayer(canvas: Canvas, layer: FaceLayer, bitmap: Bitmap?, widthRatio: Float, capRatio: Float, color: Int, alpha: Float) {
         if (alpha <= 0f) return
         if (bitmap != null) {
+            if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
             val shader = artShaders.getOrPut(bitmap) {
                 BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).linear()
             }
@@ -1183,16 +1320,17 @@ class ClockFaceView(
         }
         val width = widthRatio * BASE_SIZE
         val height = capRatio * BASE_SIZE
+        if (width <= 0f || height <= 0f) return
         val corner = min(width, height) * layer.radius.coerceIn(0f, 0.5f)
         cardRect.set(0f, -height, width, 0f)
         artPaint.typeface = null
         artPaint.color = color
-        artPaint.alpha = (alpha * ART_FILL_ALPHA * OPAQUE).roundToInt()
+        artPaint.alpha = safeAlpha(alpha * ART_FILL_ALPHA * OPAQUE)
         canvas.drawRoundRect(cardRect, corner, corner, artPaint)
         artPaint.typeface = FaceFont.typeface(ART_GLYPH_FONT, ART_GLYPH_WEIGHT, ART_GLYPH_WIDTH, ART_GLYPH_HEIGHT)
         artPaint.textAlign = Paint.Align.CENTER
         artPaint.textSize = min(width, height) * ART_GLYPH_SIZE
-        artPaint.alpha = (alpha * ART_GLYPH_ALPHA * OPAQUE).roundToInt()
+        artPaint.alpha = safeAlpha(alpha * ART_GLYPH_ALPHA * OPAQUE)
         val metrics = artPaint.fontMetrics
         canvas.drawText(FaceGlyphs.MUSIC, width / 2f, -height / 2f - (metrics.ascent + metrics.descent) / 2f, artPaint)
     }
@@ -1206,8 +1344,10 @@ class ClockFaceView(
         capRatio: Float,
         alpha: Float
     ) {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
         val width = widthRatio * BASE_SIZE
         val height = capRatio * BASE_SIZE
+        if (width <= 0f || height <= 0f) return
         val corner = min(width, height) * layer.radius.coerceIn(0f, 0.5f)
         cardRect.set(0f, -height, width, 0f)
         cardPath.rewind()
@@ -1226,7 +1366,7 @@ class ClockFaceView(
         imagePaint.colorFilter = if (layer.sleepMono && aodProgress > 0f) monoFilter(aodProgress) else null
         shader.setLocalMatrix(imageMatrix)
         imagePaint.shader = shader
-        imagePaint.alpha = (alpha * OPAQUE).roundToInt()
+        imagePaint.alpha = safeAlpha(alpha * OPAQUE)
         canvas.drawPath(cardPath, imagePaint)
         imagePaint.shader = null
         imagePaint.colorFilter = null
@@ -1245,6 +1385,7 @@ class ClockFaceView(
     ) {
         val width = widthRatio * BASE_SIZE
         val height = capRatio * BASE_SIZE
+        if (width <= 0f || height <= 0f) return
         val corner = min(width, height) * layer.radius.coerceIn(0f, 0.5f)
         cardRect.set(0f, -height, width, 0f)
         cardPath.rewind()
@@ -1270,7 +1411,7 @@ class ClockFaceView(
                     if (shader != null) {
                         glassFill.shader = shader
                         glassFill.colorFilter = blendFilter
-                        glassFill.color = ColorUtils.setAlphaComponent(Color.WHITE, (baseAlpha * fill * backdropReveal).roundToInt())
+                        glassFill.color = safeColorAlpha(Color.WHITE, baseAlpha * fill * backdropReveal)
                         canvas.drawPath(cardPath, glassFill)
                         glassFill.colorFilter = null
                         glassFill.shader = null
@@ -1290,10 +1431,11 @@ class ClockFaceView(
             }
         }
         if (outline > 0f) {
-            outlinePaint.strokeWidth = layer.outlineWidth * resources.displayMetrics.density * BASE_SIZE / size
-            outlinePaint.color = ColorUtils.setAlphaComponent(color, (baseAlpha * outline).roundToInt())
-            val inset = outlinePaint.strokeWidth / 2f
-            cardRect.set(inset, -height + inset, width - inset, -inset)
+            val safeSize = size.takeIf { it > 0f } ?: BASE_SIZE
+            outlinePaint.strokeWidth = layer.outlineWidth * resources.displayMetrics.density * BASE_SIZE / safeSize
+            outlinePaint.color = safeColorAlpha(color, baseAlpha * outline)
+            val inset = (outlinePaint.strokeWidth / 2f).coerceAtMost(min(width, height) / 2f)
+            cardRect.set(inset, -height + inset, max(inset, width - inset), -inset)
             val inner = (corner - inset).coerceAtLeast(0f)
             cardPath.rewind()
             cardPath.addRoundRect(cardRect, inner, inner, Path.Direction.CW)
@@ -1302,45 +1444,61 @@ class ClockFaceView(
     }
 
     private fun cardFallback(color: Int, tint: Float, alpha: Float): Int =
-        ColorUtils.setAlphaComponent(ColorUtils.blendARGB(Color.WHITE, color, tint), (alpha * max(CARD_FALLBACK, tint * FALLBACK_TINT)).roundToInt())
+        safeColorAlpha(ColorUtils.blendARGB(Color.WHITE, color, tint), alpha * max(CARD_FALLBACK, tint * FALLBACK_TINT))
 
     private fun drawCardFallback(canvas: Canvas, color: Int, tint: Float, alpha: Float, height: Float) {
         glassFill.color = cardFallback(color, tint, alpha)
         canvas.drawPath(cardPath, glassFill)
-        val strength = alpha / OPAQUE
-        rimPaint.strokeWidth = BASE_SIZE * RIM_WIDTH
-        rimPaint.shader = LinearGradient(
-            0f, -height, 0f, 0f,
-            ColorUtils.setAlphaComponent(Color.WHITE, (OPAQUE * RIM_TOP * strength).roundToInt()),
-            ColorUtils.setAlphaComponent(Color.WHITE, (OPAQUE * RIM_BOTTOM * strength).roundToInt()),
+        val strength = if (OPAQUE > 0f) (alpha / OPAQUE).coerceIn(0f, 1f) else 0f
+        val topAlpha = safeAlpha(OPAQUE * RIM_TOP * strength)
+        val bottomAlpha = safeAlpha(OPAQUE * RIM_BOTTOM * strength)
+        val safeHeight = height.coerceAtLeast(0.01f)
+        val heightBits = (safeHeight * 4f).roundToInt().toLong()
+        val shaderKey = (heightBits shl 16) or (topAlpha.toLong() shl 8) or bottomAlpha.toLong()
+        val shader = cardRimShaders[shaderKey] ?: LinearGradient(
+            0f, -safeHeight, 0f, 0f,
+            safeColorAlpha(Color.WHITE, topAlpha),
+            safeColorAlpha(Color.WHITE, bottomAlpha),
             Shader.TileMode.CLAMP
-        )
+        ).also { created ->
+            if (cardRimShaders.size >= MAX_RIM_SHADERS) {
+                val it = cardRimShaders.entries.iterator()
+                if (it.hasNext()) {
+                    it.next()
+                    it.remove()
+                }
+            }
+            cardRimShaders[shaderKey] = created
+        }
+        rimPaint.strokeWidth = BASE_SIZE * RIM_WIDTH
+        rimPaint.shader = shader
         canvas.drawPath(cardPath, rimPaint)
         rimPaint.shader = null
     }
 
-        private fun drawGauge(canvas: Canvas, layer: FaceLayer, widthRatio: Float, capRatio: Float, color: Int, alpha: Float, weight: Float) {
+    private fun drawGauge(canvas: Canvas, layer: FaceLayer, widthRatio: Float, capRatio: Float, color: Int, alpha: Float, weight: Float) {
         val progress = (FaceValues.progress(layer, data) ?: 0f).coerceIn(0f, 1f)
         val width = widthRatio * BASE_SIZE
         val height = capRatio * BASE_SIZE
+        if (width <= 0f || height <= 0f) return
         val baseAlpha = Color.alpha(color) * alpha
-        val track = ColorUtils.setAlphaComponent(color, (baseAlpha * GAUGE_TRACK).roundToInt())
+        val track = safeColorAlpha(color, baseAlpha * GAUGE_TRACK)
         if (layer.aspect > BAR_ASPECT) {
             gaugePaint.strokeWidth = height * weight / layer.weight.coerceAtLeast(1)
             val y = -height / 2f
-            val inset = gaugePaint.strokeWidth / 2f
+            val inset = (gaugePaint.strokeWidth / 2f).coerceAtMost(width / 2f)
             gaugePaint.color = track
-            canvas.drawLine(inset, y, width - inset, y, gaugePaint)
+            canvas.drawLine(inset, y, max(inset, width - inset), y, gaugePaint)
             if (progress > 0f) {
                 inked(gaugePaint, color, baseAlpha.roundToInt())
-                canvas.drawLine(inset, y, inset + (width - inset * 2f) * progress, y, gaugePaint)
+                canvas.drawLine(inset, y, inset + (max(0f, width - inset * 2f)) * progress, y, gaugePaint)
                 uninked(gaugePaint)
             }
             return
         }
         val stroke = width * layer.strokeWidth * weight / layer.weight.coerceAtLeast(1)
-        val inset = stroke / 2f
-        cardRect.set(inset, -height + inset, width - inset, -inset)
+        val inset = (stroke / 2f).coerceAtMost(min(width, height) / 2f)
+        cardRect.set(inset, -height + inset, max(inset, width - inset), -inset)
         gaugePaint.strokeWidth = stroke
         gaugePaint.color = track
         canvas.drawArc(cardRect, GAUGE_START, GAUGE_SWEEP, false, gaugePaint)
@@ -1357,6 +1515,7 @@ class ClockFaceView(
         val pad = layer.badgePadding * BASE_SIZE
         val width = widthRatio * BASE_SIZE
         val height = capRatio * BASE_SIZE
+        if (width <= 0f || height <= 0f) return
         val filled = layer.badge.filled
         val circle = layer.badge == FaceBadge.CIRCLE || layer.badge == FaceBadge.CIRCLE_FILLED
         badgePaint.strokeWidth = BADGE_STROKE * BASE_SIZE
@@ -1364,22 +1523,22 @@ class ClockFaceView(
             val radius = max(width, height) / 2f + pad
             if (filled && awake > 0f) {
                 badgePaint.style = Paint.Style.FILL
-                badgePaint.color = ColorUtils.setAlphaComponent(badgeColor, (Color.alpha(badgeColor) * alpha * awake).roundToInt())
+                badgePaint.color = safeColorAlpha(badgeColor, Color.alpha(badgeColor) * alpha * awake)
                 canvas.drawCircle(width / 2f, -height / 2f, radius, badgePaint)
             }
             badgePaint.style = Paint.Style.STROKE
-            badgePaint.color = ColorUtils.setAlphaComponent(badgeColor, (Color.alpha(badgeColor) * alpha).roundToInt())
+            badgePaint.color = safeColorAlpha(badgeColor, Color.alpha(badgeColor) * alpha)
             canvas.drawCircle(width / 2f, -height / 2f, radius, badgePaint)
         } else {
             badgeRect.set(-pad * BADGE_PILL_SIDE, -height - pad, width + pad * BADGE_PILL_SIDE, pad)
             val corner = badgeRect.height() / 2f
             if (filled && awake > 0f) {
                 badgePaint.style = Paint.Style.FILL
-                badgePaint.color = ColorUtils.setAlphaComponent(badgeColor, (Color.alpha(badgeColor) * alpha * awake).roundToInt())
+                badgePaint.color = safeColorAlpha(badgeColor, Color.alpha(badgeColor) * alpha * awake)
                 canvas.drawRoundRect(badgeRect, corner, corner, badgePaint)
             }
             badgePaint.style = Paint.Style.STROKE
-            badgePaint.color = ColorUtils.setAlphaComponent(badgeColor, (Color.alpha(badgeColor) * alpha).roundToInt())
+            badgePaint.color = safeColorAlpha(badgeColor, Color.alpha(badgeColor) * alpha)
             canvas.drawRoundRect(badgeRect, corner, corner, badgePaint)
         }
     }
@@ -1467,11 +1626,12 @@ class ClockFaceView(
 
     private fun fontOf(layer: FaceLayer): String {
         if (!layer.isIcon) return layer.font
-        val base = layer.font.ifEmpty { ICON_FONT }
         val tile = layer.tile
         val fill = if (tile != null && tile.media == null && data.tileState(tile) == FaceData.TILE_OFF) 0 else 1
-        val separator = if (base.contains('?')) '&' else '?'
-        return "$base${separator}FILL=$fill"
+        val rawFont = layer.font
+        if (rawFont.isEmpty()) return if (fill == 1) ICON_FONT_FILLED else ICON_FONT_UNFILLED
+        val separator = if (rawFont.contains('?')) '&' else '?'
+        return "$rawFont${separator}FILL=$fill"
     }
 
     private fun isTileOn(layer: FaceLayer): Boolean = layer.tile?.let { tile ->
@@ -1569,27 +1729,34 @@ class ClockFaceView(
         }
     }
 
-    private fun isSymbol(layer: FaceLayer): Boolean = fontOf(layer).startsWith(ICON_FONT)
+    private fun isSymbol(layer: FaceLayer): Boolean =
+        if (layer.isIcon) (layer.font.isEmpty() || layer.font.startsWith(ICON_FONT)) else layer.font.startsWith(ICON_FONT)
 
     fun layerExtents(): Map<String, RectF> {
         val width = width.toFloat()
         if (width <= 0f) return emptyMap()
-        return face.layers.mapIndexedNotNull { index, layer ->
-            val placement = placement(index, width) ?: return@mapIndexedNotNull null
-            if (placement.alpha <= 0f) return@mapIndexedNotNull null
-            layer.id to RectF().also { extentOf(layer.id, placement, it) }
-        }.toMap()
+        val out = HashMap<String, RectF>(face.layers.size)
+        for (index in face.layers.indices) {
+            val layer = face.layers[index]
+            val placement = placement(index, width) ?: continue
+            if (placement.alpha <= 0f) continue
+            out[layer.id] = RectF().also { extentOf(layer.id, placement, it) }
+        }
+        return out
     }
 
     fun layerRects(includeHidden: Boolean = false): Map<String, RectF> {
         val width = width.toFloat()
         if (width <= 0f) return emptyMap()
         val shown = if (includeHidden) editedStates(width).first else emptyMap()
-        return face.layers.mapIndexedNotNull { index, layer ->
-            val placement = placement(index, width) ?: return@mapIndexedNotNull null
-            if (placement.alpha <= 0f && (!includeHidden || layer.id !in shown)) return@mapIndexedNotNull null
-            layer.id to boundsOf(placement)
-        }.toMap()
+        val out = HashMap<String, RectF>(face.layers.size)
+        for (index in face.layers.indices) {
+            val layer = face.layers[index]
+            val placement = placement(index, width) ?: continue
+            if (placement.alpha <= 0f && (!includeHidden || layer.id !in shown)) continue
+            out[layer.id] = boundsOf(placement)
+        }
+        return out
     }
 
     fun missingLayerRects(): Map<String, RectF> {
@@ -1604,8 +1771,9 @@ class ClockFaceView(
             val target = unionOf(common.mapNotNull { rects[it] }) ?: return@flatMap emptyList()
             val source = unionOf(common.mapNotNull { other[it]?.let(::boundsOf) }) ?: return@flatMap emptyList()
             val scale = if (source.width() > 0f) target.width() / source.width() else 1f
-            layers.map { layer ->
-                val rect = boundsOf(other.getValue(layer.id))
+            layers.mapNotNull { layer ->
+                val placement = other[layer.id] ?: return@mapNotNull null
+                val rect = boundsOf(placement)
                 layer.id to RectF(
                     target.left + (rect.left - source.left) * scale,
                     target.top + (rect.top - source.top) * scale,
@@ -1627,7 +1795,7 @@ class ClockFaceView(
     private fun boundsOf(placement: Placement): RectF = RectF(
         placement.left,
         placement.top,
-        placement.left + placement.advances.sum() * placement.stretchX * placement.size,
+        placement.left + placement.widthRatio * placement.stretchX * placement.size,
         placement.top + placement.size * placement.capRatio * placement.stretch * placement.lineHeight
     )
 
@@ -1638,6 +1806,7 @@ class ClockFaceView(
 
     private fun backdropShader(glass: Boolean): Shader? {
         val bitmap = (if (glass) glassBitmap else blendBitmap) ?: return null
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
         val shader = (if (glass) glassShader else blendShader) ?: return null
         if (backdropFrame.isEmpty) return null
         backdropSrcRect.set(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
@@ -1652,7 +1821,7 @@ class ClockFaceView(
         if (backdropDim <= 0f) return shader
         val cached = if (glass) dimmedGlass else dimmedBlend
         if (cached != null) return cached
-        val overlay = ColorUtils.setAlphaComponent(backdropDimColor, (backdropDim * OPAQUE).roundToInt())
+        val overlay = safeColorAlpha(backdropDimColor, backdropDim * OPAQUE)
         return ComposeShader(shader, LinearGradient(0f, 0f, 0f, 1f, overlay, overlay, Shader.TileMode.CLAMP), PorterDuff.Mode.SRC_OVER).also {
             if (glass) dimmedGlass = it else dimmedBlend = it
         }
@@ -1760,6 +1929,8 @@ class ClockFaceView(
     private fun stateOf(id: String, small: Map<String, Placement>, large: Map<String, Placement>): Placement? {
         val inSmall = small[id]
         val inLarge = large[id]
+        if (largeProgress >= 1f && inLarge != null) return inLarge
+        if (largeProgress <= 0f && inSmall != null) return inSmall
         val from = inSmall ?: inLarge?.hidden() ?: return null
         val to = inLarge ?: from.hidden()
         val blended = blend(from, to, largeProgress)
@@ -1940,18 +2111,18 @@ class ClockFaceView(
             } else {
                 target.groups.add(group)
                 group.smallRect?.let { r ->
-                    if (target.smallRect == null) target.smallRect = RectF(r) else target.smallRect!!.union(r)
+                    target.smallRect?.union(r) ?: run { target.smallRect = RectF(r) }
                 }
                 group.largeRect?.let { r ->
-                    if (target.largeRect == null) target.largeRect = RectF(r) else target.largeRect!!.union(r)
+                    target.largeRect?.union(r) ?: run { target.largeRect = RectF(r) }
                 }
                 target.nowRect.union(group.nowRect)
             }
         }
 
         rows.forEach { row ->
-            row.smallRel = if (row.smallRect != null && clockSmall != null) relation(row.smallRect!!, clockSmall) else null
-            row.largeRel = if (row.largeRect != null && clockLarge != null) relation(row.largeRect!!, clockLarge) else null
+            row.smallRel = row.smallRect?.let { r -> clockSmall?.let { relation(r, it) } }
+            row.largeRel = row.largeRect?.let { r -> clockLarge?.let { relation(r, it) } }
         }
 
         val minGap = width * TRANSITION_MIN_GAP
@@ -1972,10 +2143,12 @@ class ClockFaceView(
             .sortedBy { it.nowRect.top }
         var prevBelow: WidgetTransitionRow? = null
         belowRows.forEach { row ->
-            val sRect = row.smallRect!!
-            val lRect = row.largeRect!!
-            val smallClockClear = (sRect.top - clockSmall!!.bottom).coerceAtLeast(0f)
-            val largeClockClear = (lRect.top - clockLarge!!.bottom).coerceAtLeast(0f)
+            val sRect = row.smallRect ?: return@forEach
+            val lRect = row.largeRect ?: return@forEach
+            val cs = clockSmall ?: return@forEach
+            val cl = clockLarge ?: return@forEach
+            val smallClockClear = (sRect.top - cs.bottom).coerceAtLeast(0f)
+            val largeClockClear = (lRect.top - cl.bottom).coerceAtLeast(0f)
             val reqClockGap = lerp(min(minGap, smallClockClear), min(minGap, largeClockClear), t)
 
             val hOverlapClock = row.nowRect.right > clockNow.left - minGap * 0.5f &&
@@ -2011,10 +2184,12 @@ class ClockFaceView(
             .sortedByDescending { it.nowRect.bottom }
         var prevAbove: WidgetTransitionRow? = null
         aboveRows.forEach { row ->
-            val sRect = row.smallRect!!
-            val lRect = row.largeRect!!
-            val smallClockClear = (clockSmall!!.top - sRect.bottom).coerceAtLeast(0f)
-            val largeClockClear = (clockLarge!!.top - lRect.bottom).coerceAtLeast(0f)
+            val sRect = row.smallRect ?: return@forEach
+            val lRect = row.largeRect ?: return@forEach
+            val cs = clockSmall ?: return@forEach
+            val cl = clockLarge ?: return@forEach
+            val smallClockClear = (cs.top - sRect.bottom).coerceAtLeast(0f)
+            val largeClockClear = (cl.top - lRect.bottom).coerceAtLeast(0f)
             val reqClockGap = lerp(min(minGap, smallClockClear), min(minGap, largeClockClear), t)
 
             val hOverlapClock = row.nowRect.right > clockNow.left - minGap * 0.5f &&
@@ -2053,8 +2228,8 @@ class ClockFaceView(
         val expandedLarge = clockLarge?.let { RectF(it.left - pad, it.top - pad, it.right + pad, it.bottom + pad) }
 
         rows.forEach { row ->
-            val smallDist = if (row.smallRect != null && expandedSmall != null) boxDistance(row.smallRect!!, expandedSmall) else fadeBand
-            val largeDist = if (row.largeRect != null && expandedLarge != null) boxDistance(row.largeRect!!, expandedLarge) else fadeBand
+            val smallDist = row.smallRect?.let { r -> expandedSmall?.let { boxDistance(r, it) } } ?: fadeBand
+            val largeDist = row.largeRect?.let { r -> expandedLarge?.let { boxDistance(r, it) } } ?: fadeBand
             val distNow = boxDistance(row.nowRect, expandedNow)
             val endpointClear = smallDist > 0f && largeDist > 0f
             val alphaScale = if (endpointClear) {
@@ -2098,16 +2273,23 @@ class ClockFaceView(
     private fun boxBottom(root: FaceNode, width: Float): Float =
         if (root is StackNode && root.width != null) root.placement.y * width + measure(root, width).height else 0f
 
-    private fun bottomOf(placements: Map<String, Placement>, exclude: Set<String> = emptySet()): Float =
-        placements.filter { (id, placement) -> !placement.hidden && placement.alpha > 0f && groupOf(id) !in exclude }
-            .maxOfOrNull { (id, placement) -> layerBottom(id, placement) } ?: 0f
+    private fun bottomOf(placements: Map<String, Placement>, exclude: Set<String> = emptySet()): Float {
+        var maxBottom = 0f
+        for ((id, placement) in placements) {
+            if (!placement.hidden && placement.alpha > 0f && (exclude.isEmpty() || groupOf(id) !in exclude)) {
+                val b = layerBottom(id, placement)
+                if (b > maxBottom) maxBottom = b
+            }
+        }
+        return maxBottom
+    }
 
     private fun Placement.withAlpha(value: Float): Placement = Placement(
-        left, top, size, value, rotation, capRatio, advances, widthAxis, heightAxis, tracking, weight, color, lineHeight, stretch, stretchX, effect, hidden, tiltX, tiltY, drop
+        left, top, size, value, rotation, capRatio, advances, widthAxis, heightAxis, tracking, weight, color, lineHeight, stretch, stretchX, effect, hidden, tiltX, tiltY, drop, widthRatio
     )
 
     private fun Placement.withOffset(dx: Float, dy: Float): Placement = if (dx == 0f && dy == 0f) this else Placement(
-        left + dx, top + dy, size, alpha, rotation, capRatio, advances, widthAxis, heightAxis, tracking, weight, color, lineHeight, stretch, stretchX, effect, hidden, tiltX, tiltY, drop
+        left + dx, top + dy, size, alpha, rotation, capRatio, advances, widthAxis, heightAxis, tracking, weight, color, lineHeight, stretch, stretchX, effect, hidden, tiltX, tiltY, drop, widthRatio
     )
 
     private fun Placement.fitted(scale: Float, dx: Float, dy: Float): Placement =
@@ -2134,7 +2316,8 @@ class ClockFaceView(
                 hidden = hidden,
                 tiltX = tiltX,
                 tiltY = tiltY,
-                drop = drop
+                drop = drop,
+                widthRatio = widthRatio
             )
         }
 
@@ -2145,7 +2328,7 @@ class ClockFaceView(
 
     private fun Placement.hidden(): Placement = Placement(
         left, top, size, 0f, rotation, capRatio, advances, widthAxis, heightAxis, tracking, weight, color, lineHeight, stretch, stretchX, effect,
-        tiltX = tiltX, tiltY = tiltY, drop = drop
+        tiltX = tiltX, tiltY = tiltY, drop = drop, widthRatio = widthRatio
     )
 
     private fun frames(width: Float): Pair<Map<String, Placement>, Map<String, Placement>> {
@@ -2153,13 +2336,17 @@ class ClockFaceView(
             framesWidth = width
             framesPalette = FaceColors.paletteVersion
             framesFitToBounds = fitToBounds
+            if (measureCacheWidth != width) {
+                measureCache.clear()
+                measureCacheWidth = width
+            }
             smallFrames = resolve(face.small, width)
             largeFrames = resolve(face.large, width)
             aodSmallFrames = face.aodSmall?.let { resolve(it, width) }
             aodLargeFrames = face.aodLarge?.let { resolve(it, width) }
             cachedTransition = null
         }
-        return smallFrames!! to largeFrames!!
+        return (smallFrames ?: resolve(face.small, width)) to (largeFrames ?: resolve(face.large, width))
     }
 
     private fun invalidateFrames() {
@@ -2169,6 +2356,9 @@ class ClockFaceView(
         aodSmallFrames = null
         aodLargeFrames = null
         cachedTransition = null
+        measureCache.clear()
+        measureCacheWidth = -1f
+        timeGlassPaths.clear()
         transitionWidth = -1f
         transitionProgress = -1f
     }
@@ -2308,7 +2498,7 @@ class ClockFaceView(
         val stroke = layer?.let { if (it.stroke != null) it.strokeWidth else 0f } ?: 0f
         val badge = layer?.takeIf { it.badge != FaceBadge.NONE }
         val pad = placement.size * (stroke + EDGE_SLACK + (badge?.let { (it.badgePadding * BADGE_PILL_SIDE) + BADGE_STROKE } ?: 0f))
-        val boxWidth = placement.advances.sum() * placement.stretchX * placement.size
+        val boxWidth = placement.widthRatio * placement.stretchX * placement.size
         val boxHeight = placement.capRatio * placement.stretch * placement.size * placement.lineHeight
         val radians = Math.toRadians(placement.rotation.toDouble())
         val cosine = abs(cos(radians)).toFloat()
@@ -2369,71 +2559,80 @@ class ClockFaceView(
         return found
     }
 
-    private fun measure(node: FaceNode, width: Float): Box = when (node) {
-        is LayerNode -> leaf(node, width)?.let { Box(it.width, it.height, it.descent) } ?: Box(0f, 0f)
+    private fun measure(node: FaceNode, width: Float): Box {
+        if (width != measureCacheWidth) {
+            measureCache.clear()
+            measureCacheWidth = width
+        }
+        measureCache[node]?.let { return it }
+        val result = when (node) {
+            is LayerNode -> leaf(node, width)?.let { Box(it.width, it.height, it.descent) } ?: Box(0f, 0f)
 
-        is RowNode -> {
-            val boxes = node.children.map { measure(it, width) }
-            if (boxes.isEmpty()) {
-                Box(0f, 0f)
-            } else {
-                val base = boxes.maxOf { it.height }
-                var x = 0f
-                var minLeft = Float.MAX_VALUE
-                var maxRight = -Float.MAX_VALUE
-                var minTop = Float.MAX_VALUE
-                var maxBottom = -Float.MAX_VALUE
-                node.children.forEachIndexed { index, child ->
-                    val box = boxes[index]
-                    val left = x + child.placement.x * width
-                    val top = crossOffset((child as? LayerNode)?.align ?: node.align, base, box.height) + child.placement.y * width
-                    minLeft = min(minLeft, left)
-                    maxRight = max(maxRight, left + box.width)
-                    minTop = min(minTop, top)
-                    maxBottom = max(maxBottom, top + box.height)
-                    x += box.width + node.gap * width
+            is RowNode -> {
+                val boxes = node.children.map { measure(it, width) }
+                if (boxes.isEmpty()) {
+                    Box(0f, 0f)
+                } else {
+                    val base = boxes.maxOf { it.height }
+                    var x = 0f
+                    var minLeft = Float.MAX_VALUE
+                    var maxRight = -Float.MAX_VALUE
+                    var minTop = Float.MAX_VALUE
+                    var maxBottom = -Float.MAX_VALUE
+                    node.children.forEachIndexed { index, child ->
+                        val box = boxes[index]
+                        val left = x + child.placement.x * width
+                        val top = crossOffset((child as? LayerNode)?.align ?: node.align, base, box.height) + child.placement.y * width
+                        minLeft = min(minLeft, left)
+                        maxRight = max(maxRight, left + box.width)
+                        minTop = min(minTop, top)
+                        maxBottom = max(maxBottom, top + box.height)
+                        x += box.width + node.gap * width
+                    }
+                    Box(maxRight - minLeft, maxBottom - minTop, boxes.maxOf { it.descent }, -minLeft, -minTop)
                 }
-                Box(maxRight - minLeft, maxBottom - minTop, boxes.maxOf { it.descent }, -minLeft, -minTop)
             }
-        }
 
-        is ColumnNode -> {
-            val boxes = node.children.map { measure(it, width) }
-            if (boxes.isEmpty()) {
-                Box(0f, 0f)
-            } else {
-                val base = boxes.maxOf { it.width }
-                var y = 0f
-                var minLeft = Float.MAX_VALUE
-                var maxRight = -Float.MAX_VALUE
-                var minTop = Float.MAX_VALUE
-                var maxBottom = -Float.MAX_VALUE
-                node.children.forEachIndexed { index, child ->
-                    val box = boxes[index]
-                    val left = crossOffset((child as? LayerNode)?.align ?: node.align, base, box.width) + child.placement.x * width
-                    val top = y + child.placement.y * width
-                    minLeft = min(minLeft, left)
-                    maxRight = max(maxRight, left + box.width)
-                    minTop = min(minTop, top)
-                    maxBottom = max(maxBottom, top + box.height)
-                    y += box.height + node.gap * width
+            is ColumnNode -> {
+                val boxes = node.children.map { measure(it, width) }
+                if (boxes.isEmpty()) {
+                    Box(0f, 0f)
+                } else {
+                    val base = boxes.maxOf { it.width }
+                    var y = 0f
+                    var minLeft = Float.MAX_VALUE
+                    var maxRight = -Float.MAX_VALUE
+                    var minTop = Float.MAX_VALUE
+                    var maxBottom = -Float.MAX_VALUE
+                    node.children.forEachIndexed { index, child ->
+                        val box = boxes[index]
+                        val left = crossOffset((child as? LayerNode)?.align ?: node.align, base, box.width) + child.placement.x * width
+                        val top = y + child.placement.y * width
+                        minLeft = min(minLeft, left)
+                        maxRight = max(maxRight, left + box.width)
+                        minTop = min(minTop, top)
+                        maxBottom = max(maxBottom, top + box.height)
+                        y += box.height + node.gap * width
+                    }
+                    Box(maxRight - minLeft, maxBottom - minTop, boxes.last().descent, -minLeft, -minTop)
                 }
-                Box(maxRight - minLeft, maxBottom - minTop, boxes.last().descent, -minLeft, -minTop)
             }
-        }
 
-        is StackNode -> if (node.width != null) {
-            Box(node.width * width, node.height?.let { it * width } ?: (node.children.maxOfOrNull { measure(it, width).height } ?: 0f))
-        } else {
-            var right = 0f
-            var bottom = 0f
-            node.children.forEach { child ->
-                val box = measure(child, width)
-                right = max(right, stackLeft(child, box, width) + box.width)
-                bottom = max(bottom, child.placement.y * width + box.height)
+            is StackNode -> if (node.width != null) {
+                Box(node.width * width, node.height?.let { it * width } ?: (node.children.maxOfOrNull { measure(it, width).height } ?: 0f))
+            } else {
+                var right = 0f
+                var bottom = 0f
+                node.children.forEach { child ->
+                    val box = measure(child, width)
+                    right = max(right, stackLeft(child, box, width) + box.width)
+                    bottom = max(bottom, child.placement.y * width + box.height)
+                }
+                Box(right, bottom)
             }
-            Box(right, bottom)
         }
+        measureCache[node] = result
+        return result
     }
 
     private fun place(
@@ -2469,7 +2668,8 @@ class ClockFaceView(
                     hidden = off,
                     tiltX = node.tiltX,
                     tiltY = node.tiltY,
-                    drop = metrics.drop
+                    drop = metrics.drop,
+                    widthRatio = metrics.widthRatio
                 )
             }
 
@@ -2586,38 +2786,43 @@ class ClockFaceView(
                 it.remove()
             }
         }
-        return metrics.getOrPut(key) {
-            val layer = face.layers[index]
-            if (layer.isHand) return@getOrPut LayerMetrics(1f, floatArrayOf(1f), 1f)
-            if (layer.isShape && !layer.isHand) return@getOrPut LayerMetrics(1f / layer.aspect.coerceAtLeast(MIN_ASPECT), floatArrayOf(1f), 1f)
-            val text = texts[index].orEmpty()
-            measurePaint.typeface = FaceFont.typeface(fontOf(layer), weight, widthAxis, heightAxis)
-            measurePaint.letterSpacing = 0f
-            measurePaint.getTextBounds("0", 0, 1, bounds)
-            val capRatio = if (isSymbol(layer) || bounds.isEmpty) ICON_CAP else bounds.height() / BASE_SIZE
-            val drop = if (isSymbol(layer) || bounds.isEmpty || abs(bounds.bottom) <= bounds.height() * DROP_TOLERANCE) 0f else bounds.bottom / BASE_SIZE
+        val layer = face.layers[index]
+        val created = when {
+            layer.isHand -> LayerMetrics(1f, floatArrayOf(1f), 1f)
+            layer.isShape && !layer.isHand -> LayerMetrics(1f / layer.aspect.coerceAtLeast(MIN_ASPECT), floatArrayOf(1f), 1f)
+            else -> {
+                val text = texts[index].orEmpty()
+                measurePaint.typeface = FaceFont.typeface(fontOf(layer), weight, widthAxis, heightAxis)
+                measurePaint.letterSpacing = 0f
+                measurePaint.getTextBounds("0", 0, 1, bounds)
+                val symbol = isSymbol(layer)
+                val capRatio = if (symbol || bounds.isEmpty) ICON_CAP else bounds.height() / BASE_SIZE
+                val drop = if (symbol || bounds.isEmpty || abs(bounds.bottom) <= bounds.height() * DROP_TOLERANCE) 0f else bounds.bottom / BASE_SIZE
 
-            val advances = if (layer.isTime) {
-                var maxDigitWidth = 0f
-                for (d in DIGITS.indices) {
-                    val w = measurePaint.measureText(DIGITS, d, d + 1)
-                    if (w > maxDigitWidth) maxDigitWidth = w
-                }
-                val digit = maxDigitWidth / BASE_SIZE
-                FloatArray(text.length) { charIndex ->
-                    val glyph = if (text[charIndex].isDigit()) {
-                        digit
-                    } else {
-                        measurePaint.measureText(text, charIndex, charIndex + 1) / BASE_SIZE
+                val advances = if (layer.isTime) {
+                    var maxDigitWidth = 0f
+                    for (d in DIGITS.indices) {
+                        val w = measurePaint.measureText(DIGITS, d, d + 1)
+                        if (w > maxDigitWidth) maxDigitWidth = w
                     }
-                    if (charIndex < text.lastIndex) glyph + tracking else glyph
+                    val digit = maxDigitWidth / BASE_SIZE
+                    FloatArray(text.length) { charIndex ->
+                        val glyph = if (text[charIndex].isDigit()) {
+                            digit
+                        } else {
+                            measurePaint.measureText(text, charIndex, charIndex + 1) / BASE_SIZE
+                        }
+                        if (charIndex < text.lastIndex) glyph + tracking else glyph
+                    }
+                } else {
+                    measurePaint.letterSpacing = tracking
+                    floatArrayOf(measurePaint.measureText(text) / BASE_SIZE)
                 }
-            } else {
-                measurePaint.letterSpacing = tracking
-                floatArrayOf(measurePaint.measureText(text) / BASE_SIZE)
+                LayerMetrics(capRatio, advances, sumFloats(advances), drop)
             }
-            LayerMetrics(capRatio, advances, advances.sum(), drop)
         }
+        metrics[key] = created
+        return created
     }
 
     private fun lerp(from: Float, to: Float, fraction: Float): Float = from + (to - from) * fraction
@@ -2655,6 +2860,8 @@ class ClockFaceView(
         private const val EFFECT_SWITCH = 0.5f
         private const val EDGE_SLACK = 0.04f
         private const val ICON_FONT = "res:symbols"
+        private const val ICON_FONT_FILLED = "res:symbols?FILL=1"
+        private const val ICON_FONT_UNFILLED = "res:symbols?FILL=0"
         private const val TILE_OFF_ALPHA = 0.45f
         private const val TILE_TOUCH_PAD = 0.35f
         private const val HALF_PROGRESS = 0.5f
@@ -2714,6 +2921,8 @@ class ClockFaceView(
         private const val TRANSITION_GUARD_END = 0.18f
         private const val MAX_INK_CACHE = 32
         private const val MAX_METRICS_CACHE = 128
+        private const val MAX_TIME_GLASS_PATHS = 8
+        private const val MAX_RIM_SHADERS = 16
         private const val STAGGER_SPAN = 0.58f
         private const val STAGGER_DELAY = 0.42f
         private const val MIN_FIT_SCALE = 0.05f

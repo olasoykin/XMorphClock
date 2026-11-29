@@ -11,6 +11,8 @@ fun categoryLabel(category: String): String = stringResource(
         CustomFaces.MINE_CATEGORY -> R.string.category_mine
         "small" -> R.string.category_small
         "medium" -> R.string.category_medium
+        CustomFaces.LARGE_CATEGORY -> R.string.category_large
+        CustomFaces.PHOTO_CATEGORY -> R.string.category_photos
         "inline" -> R.string.category_inline
         "expressive" -> R.string.category_expressive
         "artistic" -> R.string.category_artistic

@@ -1,0 +1,186 @@
+{
+  "name": "Weather 2×2",
+  "category": "large",
+  "span": 2,
+  "rowSpan": 2,
+  "layers": [
+    {
+      "id": "bg",
+      "type": "CARD",
+      "color": "#E61C1C1E",
+      "effect": "SOLID",
+      "aspect": 1.0,
+      "radius": 0.16,
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "change": "FADE",
+      "sleepStyle": "HIDE"
+    },
+    {
+      "id": "icon",
+      "type": "WEATHER_ICON",
+      "font": "",
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN"
+    },
+    {
+      "id": "temp",
+      "type": "WEATHER_TEMP",
+      "font": "res:google_sans_flex?opsz=144",
+      "weight": 600,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN"
+    },
+    {
+      "id": "cond",
+      "type": "WEATHER_CONDITION",
+      "font": "res:google_sans_flex?opsz=144",
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN"
+    },
+    {
+      "id": "range",
+      "type": "WEATHER_HIGH_LOW",
+      "font": "res:google_sans_flex?opsz=144",
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#A6FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN",
+      "format": "H:%s L:%s"
+    }
+  ],
+  "large": {
+    "stack": {
+      "width": 0.3735,
+      "height": 0.3735,
+      "children": [
+        {
+          "layer": "bg",
+          "size": 0.3735,
+          "anchor": "CENTER"
+        },
+        {
+          "column": {
+            "gap": 0.022,
+            "align": "START",
+            "children": [
+              {
+                "row": {
+                  "gap": 0.018,
+                  "align": "CENTER",
+                  "children": [
+                    {
+                      "layer": "icon",
+                      "size": 0.068
+                    },
+                    {
+                      "layer": "temp",
+                      "size": 0.088
+                    }
+                  ]
+                }
+              },
+              {
+                "column": {
+                  "gap": 0.008,
+                  "align": "START",
+                  "children": [
+                    {
+                      "layer": "cond",
+                      "size": 0.036
+                    },
+                    {
+                      "layer": "range",
+                      "size": 0.028
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "anchor": "START",
+          "x": 0.034
+        }
+      ]
+    },
+    "x": 0.5,
+    "anchor": "CENTER"
+  },
+  "small": {
+    "stack": {
+      "width": 0.2316,
+      "height": 0.2316,
+      "children": [
+        {
+          "layer": "bg",
+          "size": 0.2316,
+          "anchor": "CENTER"
+        },
+        {
+          "column": {
+            "gap": 0.014,
+            "align": "START",
+            "children": [
+              {
+                "row": {
+                  "gap": 0.011,
+                  "align": "CENTER",
+                  "children": [
+                    {
+                      "layer": "icon",
+                      "size": 0.042
+                    },
+                    {
+                      "layer": "temp",
+                      "size": 0.055
+                    }
+                  ]
+                }
+              },
+              {
+                "column": {
+                  "gap": 0.005,
+                  "align": "START",
+                  "children": [
+                    {
+                      "layer": "cond",
+                      "size": 0.022
+                    },
+                    {
+                      "layer": "range",
+                      "size": 0.0175
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "anchor": "START",
+          "x": 0.021
+        }
+      ]
+    },
+    "x": 0.0225,
+    "anchor": "START"
+  },
+  "id": 142
+}

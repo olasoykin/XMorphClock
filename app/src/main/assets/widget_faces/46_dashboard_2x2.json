@@ -1,0 +1,247 @@
+{
+  "name": "Activity 2×2",
+  "category": "large",
+  "span": 2,
+  "rowSpan": 2,
+  "layers": [
+    {
+      "id": "bg",
+      "type": "CARD",
+      "color": "#E61C1C1E",
+      "effect": "SOLID",
+      "aspect": 1.0,
+      "radius": 0.16,
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "change": "FADE",
+      "sleepStyle": "HIDE"
+    },
+    {
+      "id": "ring",
+      "type": "GAUGE",
+      "format": "steps",
+      "color": "accent1",
+      "aspect": 1.0,
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "strokeWidth": 0.11,
+      "change": "FADE",
+      "sleepStyle": "THIN"
+    },
+    {
+      "id": "walk",
+      "type": "TEXT",
+      "font": "res:symbols?FILL=1",
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN",
+      "format": ""
+    },
+    {
+      "id": "steps",
+      "type": "STEPS",
+      "font": "res:google_sans_flex?opsz=144",
+      "weight": 600,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN"
+    },
+    {
+      "id": "goal",
+      "type": "TEXT",
+      "font": "res:google_sans_flex?opsz=144",
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#A6FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN",
+      "format": "of 10,000"
+    },
+    {
+      "id": "bicon",
+      "type": "BATTERY_ICON",
+      "font": "",
+      "weight": 500,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#A6FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN"
+    },
+    {
+      "id": "level",
+      "type": "BATTERY_LEVEL",
+      "font": "res:google_sans_flex?opsz=144",
+      "weight": 600,
+      "sleepWeight": 250,
+      "width": 100,
+      "height": 700,
+      "color": "#FFFFFF",
+      "change": "FADE",
+      "sleepStyle": "THIN"
+    }
+  ],
+  "large": {
+    "stack": {
+      "width": 0.3735,
+      "height": 0.3735,
+      "children": [
+        {
+          "layer": "bg",
+          "size": 0.3735,
+          "anchor": "CENTER"
+        },
+        {
+          "column": {
+            "gap": 0.018,
+            "align": "CENTER",
+            "children": [
+              {
+                "stack": {
+                  "width": 0.145,
+                  "height": 0.145,
+                  "children": [
+                    {
+                      "layer": "ring",
+                      "size": 0.145,
+                      "anchor": "CENTER"
+                    },
+                    {
+                      "layer": "walk",
+                      "size": 0.052,
+                      "anchor": "CENTER"
+                    }
+                  ]
+                }
+              },
+              {
+                "column": {
+                  "gap": 0.004,
+                  "align": "CENTER",
+                  "children": [
+                    {
+                      "layer": "steps",
+                      "size": 0.052
+                    },
+                    {
+                      "layer": "goal",
+                      "size": 0.025
+                    }
+                  ]
+                }
+              },
+              {
+                "row": {
+                  "gap": 0.01,
+                  "align": "CENTER",
+                  "children": [
+                    {
+                      "layer": "bicon",
+                      "size": 0.034
+                    },
+                    {
+                      "layer": "level",
+                      "size": 0.03
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "anchor": "CENTER"
+        }
+      ]
+    },
+    "x": 0.5,
+    "anchor": "CENTER"
+  },
+  "small": {
+    "stack": {
+      "width": 0.2316,
+      "height": 0.2316,
+      "children": [
+        {
+          "layer": "bg",
+          "size": 0.2316,
+          "anchor": "CENTER"
+        },
+        {
+          "column": {
+            "gap": 0.011,
+            "align": "CENTER",
+            "children": [
+              {
+                "stack": {
+                  "width": 0.09,
+                  "height": 0.09,
+                  "children": [
+                    {
+                      "layer": "ring",
+                      "size": 0.09,
+                      "anchor": "CENTER"
+                    },
+                    {
+                      "layer": "walk",
+                      "size": 0.032,
+                      "anchor": "CENTER"
+                    }
+                  ]
+                }
+              },
+              {
+                "column": {
+                  "gap": 0.0025,
+                  "align": "CENTER",
+                  "children": [
+                    {
+                      "layer": "steps",
+                      "size": 0.032
+                    },
+                    {
+                      "layer": "goal",
+                      "size": 0.0155
+                    }
+                  ]
+                }
+              },
+              {
+                "row": {
+                  "gap": 0.006,
+                  "align": "CENTER",
+                  "children": [
+                    {
+                      "layer": "bicon",
+                      "size": 0.021
+                    },
+                    {
+                      "layer": "level",
+                      "size": 0.0185
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "anchor": "CENTER"
+        }
+      ]
+    },
+    "x": 0.0225,
+    "anchor": "START"
+  },
+  "id": 140
+}

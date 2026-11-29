@@ -40,6 +40,7 @@ fun LockscreenPreview(
     cornerRadius: Dp = 32.dp,
     showWallpaper: Boolean = true,
     onExtents: ((Map<String, RectF>) -> Unit)? = null,
+    onAnimatingChange: ((Boolean) -> Unit)? = null,
     animateChanges: Boolean = true,
     overlay: @Composable BoxScope.() -> Unit = {}
 ) {
@@ -49,6 +50,7 @@ fun LockscreenPreview(
     val density = LocalDensity.current
     val reporter = remember { ExtentsReporter() }
     reporter.onChange = onExtents
+    reporter.onAnimatingChange = onAnimatingChange
     DisposableEffect(reporter) { onDispose { reporter.detach() } }
     BoxWithConstraints(
         modifier

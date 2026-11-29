@@ -97,6 +97,7 @@ object FaceEditor {
     fun setNodeAlpha(face: ClockFace, large: Boolean, id: String, alpha: Float): ClockFace = updateNode(face, large, id) { it.copy(alpha = alpha) }
 
     fun move(face: ClockFace, id: String, scope: EditScope, dx: Float, dy: Float): ClockFace {
+        if (!dx.isFinite() || !dy.isFinite()) return face
         val shift: (LayerNode) -> LayerNode = {
             it.copy(placement = it.placement.copy(x = it.placement.x + dx, y = it.placement.y + dy))
         }
@@ -110,7 +111,7 @@ object FaceEditor {
         groupRoot(if (large) face.large else face.small, belongs)?.let(::largestLayer) ?: 0f
 
     fun scaleGroup(face: ClockFace, belongs: (String) -> Boolean, large: Boolean, factor: Float): ClockFace {
-        if (factor <= 0f || factor == 1f) return face
+        if (!factor.isFinite() || factor <= 0f || factor == 1f) return face
         val transform: (FaceNode) -> FaceNode = { scaled(it, factor, true) }
         return if (large) {
             face.copy(large = replaceGroup(face.large, belongs, transform), aodLarge = face.aodLarge?.let { replaceGroup(it, belongs, transform) })
@@ -120,6 +121,7 @@ object FaceEditor {
     }
 
     fun moveGroup(face: ClockFace, belongs: (String) -> Boolean, large: Boolean, dx: Float, dy: Float): ClockFace {
+        if (!dx.isFinite() || !dy.isFinite()) return face
         val transform: (FaceNode) -> FaceNode = { withPlacement(it, it.placement.copy(x = it.placement.x + dx, y = it.placement.y + dy)) }
         return if (large) {
             face.copy(large = replaceGroup(face.large, belongs, transform), aodLarge = face.aodLarge?.let { replaceGroup(it, belongs, transform) })
@@ -197,7 +199,7 @@ object FaceEditor {
         is StackNode -> node.children.maxOfOrNull(::largestLayer) ?: 0f
     }
 
-    fun scaleNode(node: FaceNode, factor: Float): FaceNode = if (factor == 1f || factor <= 0f) node else scaled(node, factor, true)
+    fun scaleNode(node: FaceNode, factor: Float): FaceNode = if (!factor.isFinite() || factor == 1f || factor <= 0f) node else scaled(node, factor, true)
 
     fun stretchNode(
         node: FaceNode,
@@ -386,6 +388,7 @@ object FaceEditor {
     }
 
     private fun writeOne(face: ClockFace, id: String, scope: EditScope, key: StyleKey, value: Float): ClockFace {
+        if (!value.isFinite()) return face
         val int = value.toInt()
         return when (key) {
             StyleKey.WEIGHT -> when (scope) {

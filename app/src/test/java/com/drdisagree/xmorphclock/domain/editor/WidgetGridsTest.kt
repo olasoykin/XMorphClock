@@ -24,13 +24,14 @@ class WidgetGridsTest {
         name: String,
         category: String = "small",
         span: Int = 1,
+        rowSpan: Int = 1,
         height: Float? = null
     ): ClockFace {
         val root = StackNode(
             height = height,
             children = listOf(LayerNode(id = "main", size = 0.1f, placement = FacePlacement(anchor = FaceAlign.CENTER)))
         )
-        return ClockFace(name = name, layers = emptyList(), category = category, span = span, large = root, small = root)
+        return ClockFace(name = name, layers = emptyList(), category = category, span = span, rowSpan = rowSpan, large = root, small = root)
     }
 
     @Test
@@ -41,7 +42,7 @@ class WidgetGridsTest {
         val wExtra = face("W4", category = "small", span = 1)
         val map = mapOf(100 to w1, 101 to w2, 102 to w3, 103 to wExtra)
 
-        var comp = Composition().add(100, null, null).add(101, null, null)
+        var comp = Composition(gridCols = 4, gridRows = 1).add(100, null, null).add(101, null, null)
         assertEquals(3, WidgetGrids.usedGridCells(comp) { map[it] })
         assertTrue(WidgetGrids.canAdd(comp, w3, faceOf = { map[it] }))
         assertFalse(WidgetGrids.canAdd(comp, w2, faceOf = { map[it] }))
@@ -62,7 +63,7 @@ class WidgetGridsTest {
         assertEquals(WidgetZone.INLINE_1X2, WidgetGrids.zoneOf(inlineA))
         assertEquals(WidgetZone.GRID_1X4, WidgetGrids.zoneOf(gridW))
 
-        var comp = Composition().add(203, null, null).add(200, null, null)
+        var comp = Composition(gridCols = 4, gridRows = 1).add(203, null, null).add(200, null, null)
         assertEquals(1, WidgetGrids.inlineItems(comp) { map[it] }.size)
         assertEquals(1, WidgetGrids.gridItems(comp) { map[it] }.size)
         assertTrue(WidgetGrids.canAdd(comp, inlineB, faceOf = { map[it] }))
@@ -618,8 +619,8 @@ class WidgetGridsTest {
 
     private fun tallStackedClockFace(): ClockFace {
         val layers = listOf(
-            FaceLayer("hours", FaceLayerType.HOURS),
-            FaceLayer("minutes", FaceLayerType.MINUTES)
+            FaceLayer("hours", FaceLayerType.HOURS, width = 100),
+            FaceLayer("minutes", FaceLayerType.MINUTES, width = 100)
         )
         val large = ColumnNode(
             gap = 0.04f,
@@ -1481,6 +1482,354 @@ class WidgetGridsTest {
 
         assertEquals(1, trimmed.gridRows)
         assertEquals(4, trimmed.gridCapacity)
+    }
+
+    @Test
+    fun defaultCompositionUses4x1Grid() {
+        val comp = Composition()
+        assertEquals(FaceGrid.ROW_CELLS, comp.gridCols)
+        assertEquals(1, comp.gridRows)
+        assertEquals(4, comp.gridCapacity)
+    }
+
+    @Test
+    fun canAddEnforcesStrictGridBoundsWithoutAutoGrowingNonEmptyGrid() {
+        val w1 = face("S1", category = "small", span = 1)
+        val w2 = face("M1", category = "medium", span = 2)
+        val w2x2 = face("L1", category = "large", span = 2, rowSpan = 2)
+        val w1x2 = face("P1", category = "photos", span = 1, rowSpan = 2)
+        val map = mapOf(100 to w1, 101 to w2, 102 to w2x2, 103 to w1x2)
+
+        // Default empty 4x1 grid accepts 1x1 and 2x1 directly, and allows 2x2 / 1x2 only when allowEmptyRowMatch = true
+        val empty = Composition()
+        assertTrue(WidgetGrids.canAdd(empty, w1, { map[it] }, maxY = 1.8f))
+        assertFalse(WidgetGrids.canAdd(empty, w2x2, { map[it] }, maxY = 1.8f, allowEmptyRowMatch = false))
+        assertTrue(WidgetGrids.canAdd(empty, w2x2, { map[it] }, maxY = 1.8f, allowEmptyRowMatch = true))
+        assertTrue(WidgetGrids.canAdd(empty, w1x2, { map[it] }, maxY = 1.8f, allowEmptyRowMatch = true))
+
+        // Non-empty 4x1 grid with 3 cells used allows a 1x1 widget, rejects a 2x1 or 2x2 even with allowEmptyRowMatch = true
+        val compWith3 = empty.add(100, null, null).add(101, null, null)
+        assertTrue(WidgetGrids.canAdd(compWith3, w1, { map[it] }, maxY = 1.8f, allowEmptyRowMatch = true))
+        assertFalse(WidgetGrids.canAdd(compWith3, w2, { map[it] }, maxY = 1.8f, allowEmptyRowMatch = true))
+        assertFalse(WidgetGrids.canAdd(compWith3, w2x2, { map[it] }, maxY = 1.8f, allowEmptyRowMatch = true))
+    }
+
+    @Test
+    fun packGridSlots2DHandles2x2And1x2WidgetsWithoutOverlapping1x1Slots() {
+        val w2x2 = face("L1", category = "large", span = 2, rowSpan = 2)
+        val w1x2 = face("V1", category = "photos", span = 1, rowSpan = 2)
+        val w1x1 = face("S1", category = "small", span = 1, rowSpan = 1)
+        val map = mapOf(100 to w2x2, 101 to w1x2, 102 to w1x1)
+
+        val comp = Composition(gridCols = 4, gridRows = 2)
+            .add(100, null, null)
+            .add(101, null, null)
+            .add(102, null, null)
+            .add(102, null, null)
+
+        val packed = WidgetGrids.packGridSlots(
+            items = WidgetGrids.gridItems(comp) { map[it] },
+            cols = comp.gridCols,
+            faceOf = { map[it] }
+        )
+
+        assertEquals(4, packed.slots.size)
+        assertEquals(2, packed.rowCount)
+        assertEquals(4, packed.usedCols)
+        // Verify zero cell collisions across all occupied 2D cells
+        val seen = HashSet<Pair<Int, Int>>()
+        packed.slots.forEach { slot ->
+            for (r in slot.row until slot.row + slot.rowSpan) {
+                for (c in slot.col until slot.col + slot.span) {
+                    assertTrue("Cell ($c, $r) occupied twice!", seen.add(c to r))
+                }
+            }
+        }
+        assertEquals(8, seen.size) // 2*2 + 1*2 + 1 + 1 = 8 cells total
+    }
+
+    @Test
+    fun resizeGridWidgetUpdatesRowsWhilePreservingGridCols() {
+        val w1 = face("S1", category = "small", span = 1)
+        val map = mapOf(100 to w1)
+        val comp = Composition().add(100, null, null)
+        val itemId = comp.items.last().id
+
+        val grown2x2 = WidgetGrids.resizeGridWidget(
+            composition = comp,
+            itemId = itemId,
+            span = 2,
+            rowSpan = 2,
+            faceOf = { map[it] },
+            clockFace = null,
+            largeMaxY = 1.8f,
+            smallMaxY = 1.8f
+        )!!
+        assertEquals(4, grown2x2.gridCols)
+        assertEquals(2, grown2x2.gridRows)
+        assertEquals(2, grown2x2.item(itemId)?.span)
+        assertEquals(2, grown2x2.item(itemId)?.rowSpan)
+
+        val grown4x4 = WidgetGrids.resizeGridWidget(
+            composition = grown2x2,
+            itemId = itemId,
+            span = 4,
+            rowSpan = 4,
+            faceOf = { map[it] },
+            clockFace = null,
+            largeMaxY = 1.8f,
+            smallMaxY = 1.8f
+        )!!
+        assertEquals(4, grown4x4.gridCols)
+        assertEquals(4, grown4x4.gridRows)
+        assertEquals(4, grown4x4.item(itemId)?.span)
+        assertEquals(4, grown4x4.item(itemId)?.rowSpan)
+
+        val shrunk1x1 = WidgetGrids.resizeGridWidget(
+            composition = grown4x4,
+            itemId = itemId,
+            span = 1,
+            rowSpan = 1,
+            faceOf = { map[it] },
+            clockFace = null,
+            largeMaxY = 1.8f,
+            smallMaxY = 1.8f
+        )!!
+        assertEquals(4, shrunk1x1.gridCols)
+        assertEquals(1, shrunk1x1.gridRows)
+        assertEquals(1, shrunk1x1.item(itemId)?.span)
+        assertEquals(1, shrunk1x1.item(itemId)?.rowSpan)
+    }
+
+    @Test
+    fun repackInlineHorizontallyClampsWithinVerticalBounds() {
+        val inlineA = face("InA", category = "inline", height = 0.08f)
+        val inlineB = face("InB", category = "inline", height = 0.08f)
+        val map = mapOf(100 to inlineA, 101 to inlineB)
+        val comp = Composition()
+            .add(100, large = FacePlacement(0.5f, 1.50f), small = null)
+            .add(101, large = FacePlacement(0.5f, 1.62f), small = null)
+
+        val repacked = WidgetGrids.repackInlineHorizontally(
+            composition = comp,
+            itemState = ItemState.LARGE,
+            faceOf = { map[it] },
+            measuredInlineWidths = mapOf(100 to 0.55f, 101 to 0.55f),
+            minY = 0.05f,
+            maxY = 1.45f
+        )
+        val edge = 0.0225f
+        val maxBottom = 1.45f - edge
+        repacked.items.filter { !it.clock }.forEach { item ->
+            val top = item.large!!.y
+            val bottom = top + 0.08f
+            assertTrue("Top $top should be >= 0.05f", top >= 0.05f - 1e-4f)
+            assertTrue("Bottom $bottom should be <= $maxBottom", bottom <= maxBottom + 1e-4f)
+        }
+    }
+
+    @Test
+    fun calculatePlaceholderBoundsClampsHorizontallyInsideFrame() {
+        val edge = 0.0225f
+        val result = WidgetGrids.calculatePlaceholderBounds(
+            clockBounds = ItemBounds(left = 150f, top = 120f, right = 850f, bottom = 500f),
+            gridBounds = null,
+            inlineBounds = null,
+            widgetsAbove = false,
+            width = 1000f,
+            height = 2000f,
+            unit = 880f,
+            frameLeft = 60f,
+            edgePadPx = 12f,
+            slotGap = 16f,
+            safeBottomPx = 1750f,
+            gridSlotH = 140f,
+            inlineSlotH = 70f,
+            minTouch = 48f,
+            isAod = false
+        )
+        val minAllowedLeft = 60f + edge * 880f
+        val maxAllowedRight = 60f + (1f - edge) * 880f
+        val grid = result.gridPlaceholder!!
+        val inline = result.inlinePlaceholder!!
+        assertTrue(grid.left >= minAllowedLeft - 1e-3f)
+        assertTrue(grid.right <= maxAllowedRight + 1e-3f)
+        assertTrue(inline.left >= minAllowedLeft - 1e-3f)
+        assertTrue(inline.right <= maxAllowedRight + 1e-3f)
+    }
+
+    private fun fluidClockFace(): ClockFace {
+        val layers = listOf(
+            FaceLayer("date", FaceLayerType.DATE, format = "EEE d MMM", font = "res:google_sans_flex?opsz=144", width = 100, height = 700),
+            FaceLayer("hours", FaceLayerType.HOURS, font = "", width = 40, height = 788),
+            FaceLayer("colon", FaceLayerType.COLON, font = "", width = 40, height = 788),
+            FaceLayer("minutes", FaceLayerType.MINUTES, font = "", width = 40, height = 788)
+        )
+        val large = ColumnNode(
+            gap = 0.03f,
+            align = FaceAlign.CENTER,
+            placement = FacePlacement(0.5f, 0f, FaceAlign.CENTER),
+            children = listOf(
+                LayerNode("date", size = 0.045f),
+                RowNode(
+                    gap = 0f,
+                    align = FaceAlign.CENTER,
+                    children = listOf(
+                        LayerNode("hours", size = 0.9f, stretch = 1.17f),
+                        LayerNode("colon", size = 0.9f, stretch = 1.17f),
+                        LayerNode("minutes", size = 0.9f, stretch = 1.17f)
+                    )
+                )
+            )
+        )
+        val small = ColumnNode(
+            gap = 0.012f,
+            align = FaceAlign.START,
+            placement = FacePlacement(0.0225f, 0f, FaceAlign.START),
+            children = listOf(
+                LayerNode("date", size = 0.032f),
+                RowNode(
+                    gap = 0f,
+                    align = FaceAlign.CENTER,
+                    children = listOf(
+                        LayerNode("hours", size = 0.5f, stretch = 0.55f),
+                        LayerNode("colon", size = 0.5f, stretch = 0.55f),
+                        LayerNode("minutes", size = 0.5f, stretch = 0.55f)
+                    )
+                )
+            )
+        )
+        val aodLarge = large.copy(
+            children = listOf(
+                LayerNode("date", size = 0.045f),
+                RowNode(
+                    gap = 0f,
+                    align = FaceAlign.CENTER,
+                    children = listOf(
+                        LayerNode("hours", size = 0.9f, stretch = 0.7f),
+                        LayerNode("colon", size = 0.9f, stretch = 0.7f),
+                        LayerNode("minutes", size = 0.9f, stretch = 0.7f)
+                    )
+                )
+            )
+        )
+        val aodSmall = small.copy(
+            children = listOf(
+                LayerNode("date", size = 0.032f),
+                RowNode(
+                    gap = 0f,
+                    align = FaceAlign.CENTER,
+                    children = listOf(
+                        LayerNode("hours", size = 0.5f, stretch = 0.33f),
+                        LayerNode("colon", size = 0.5f, stretch = 0.33f),
+                        LayerNode("minutes", size = 0.5f, stretch = 0.33f)
+                    )
+                )
+            )
+        )
+        return ClockFace(
+            name = "Fluid",
+            layers = layers,
+            category = "digital",
+            large = large,
+            small = small,
+            aodLarge = aodLarge,
+            aodSmall = aodSmall
+        )
+    }
+
+    @Test
+    fun fluidClockWithNarrowWidthAxisEstimatesRealisticBoundsAndPreservesScale() {
+        val fluid = fluidClockFace()
+        val largeBounds = WidgetGrids.estimateClockBounds(fluid, null, ItemState.LARGE)
+        val smallBounds = WidgetGrids.estimateClockBounds(fluid, null, ItemState.SMALL)
+
+        assertTrue("Fluid LARGE width (${largeBounds.width}) should fit inside screen width (<= 0.955)", largeBounds.width <= 0.955f)
+        assertTrue("Fluid SMALL width (${smallBounds.width}) should stay compact (<= 0.65)", smallBounds.width <= 0.65f)
+
+        val g1 = face("G1", category = "small", span = 2)
+        val in1 = face("I1", category = "inline", height = 0.08f)
+        val map = mapOf(100 to g1, 200 to in1)
+
+        val emptyFitted = WidgetGrids.fitClockScaleForComposition(
+            composition = Composition(),
+            clockFace = fluid,
+            faceOf = { null },
+            largeMaxY = 1.9f,
+            smallMaxY = 1.9f,
+            largeMinY = -0.15f,
+            smallMinY = -0.10f
+        )
+        val withWidgetsFitted = WidgetGrids.fitClockScaleForComposition(
+            composition = Composition().add(100, null, null).add(200, null, null),
+            clockFace = fluid,
+            faceOf = { map[it] },
+            largeMaxY = 1.9f,
+            smallMaxY = 1.9f,
+            largeMinY = -0.15f,
+            smallMinY = -0.10f
+        )
+
+        listOf(emptyFitted, withWidgetsFitted).forEach { fitted ->
+            val clock = requireNotNull(fitted.clockItem)
+            ItemState.entries.forEach { state ->
+                assertEquals("Scale for $state should stay at 1.0", 1f, clock.scale(state), 1e-4f)
+                assertEquals("WidthStretch for $state should stay at 1.0", 1f, clock.widthStretch(state), 1e-4f)
+                assertEquals("HeightStretch for $state should stay at 1.0", 1f, clock.heightStretch(state), 1e-4f)
+            }
+        }
+    }
+
+    @Test
+    fun calculatePlaceholderBoundsNeverPlacesInlineInsideExpandedMultiRowGridBounds() {
+        val clockBounds = ItemBounds(left = 150f, top = 260f, right = 850f, bottom = 760f)
+
+        // Case 1: Expanded 4x2 grid (row 1 occupied, row 2 empty) with room below -> inline sits below row 2
+        val expanded2Rows = ItemBounds(left = 120f, top = 800f, right = 880f, bottom = 1160f)
+        val belowRes = WidgetGrids.calculatePlaceholderBounds(
+            clockBounds = clockBounds,
+            gridBounds = expanded2Rows,
+            inlineBounds = null,
+            widgetsAbove = false,
+            width = 1000f,
+            height = 2000f,
+            unit = 880f,
+            frameLeft = 60f,
+            edgePadPx = 12f,
+            slotGap = 20f,
+            safeBottomPx = 1750f,
+            gridSlotH = 140f,
+            inlineSlotH = 120f,
+            minTouch = 48f,
+            isAod = false
+        )
+        val inlineBelow = requireNotNull(belowRes.inlinePlaceholder)
+        assertFalse("Inline placeholder must not overlap expanded 2-row grid", boundsOverlap(inlineBelow, expanded2Rows))
+        assertTrue("Inline placeholder should sit below row 2 of expanded grid", inlineBelow.top >= expanded2Rows.bottom)
+
+        // Case 2: Expanded 4x3 grid reaching near safeBottomPx -> inline relocates above clock instead of overlapping grid
+        val expanded3Rows = ItemBounds(left = 120f, top = 800f, right = 880f, bottom = 1700f)
+        val relocatedRes = WidgetGrids.calculatePlaceholderBounds(
+            clockBounds = clockBounds,
+            gridBounds = expanded3Rows,
+            inlineBounds = null,
+            widgetsAbove = false,
+            width = 1000f,
+            height = 2000f,
+            unit = 880f,
+            frameLeft = 60f,
+            edgePadPx = 12f,
+            slotGap = 20f,
+            safeBottomPx = 1750f,
+            gridSlotH = 140f,
+            inlineSlotH = 120f,
+            minTouch = 48f,
+            isAod = false
+        )
+        val inlineRelocated = requireNotNull(relocatedRes.inlinePlaceholder)
+        assertFalse("Inline placeholder must never overlap 3-row grid", boundsOverlap(inlineRelocated, expanded3Rows))
+        assertFalse("Inline placeholder must not overlap clock", boundsOverlap(inlineRelocated, clockBounds))
+        assertTrue("Inline placeholder should move above clock when below/between have no room", inlineRelocated.bottom <= clockBounds.top)
     }
 
     private fun boundsOverlap(a: ItemBounds, b: ItemBounds): Boolean =

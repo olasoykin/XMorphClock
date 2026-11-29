@@ -22,7 +22,9 @@ class ImageStore(private val context: Context) {
         XposedServiceSource.addBindListener { pushAll() }
     }
 
-    fun load(id: String): Bitmap? = file(id).takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) }
+    fun load(id: String): Bitmap? = file(id).takeIf { it.isFile }?.let {
+        runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull()
+    }
 
     suspend fun import(uri: String): FaceImage? = withContext(Dispatchers.IO) {
         try {
@@ -43,9 +45,7 @@ class ImageStore(private val context: Context) {
             file(id).outputStream().use { bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, QUALITY, it) }
             push(id)
             FaceImage(id, bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1))
-        } catch (_: IOException) {
-            null
-        } catch (_: IllegalArgumentException) {
+        } catch (_: Throwable) {
             null
         }
     }

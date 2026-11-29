@@ -387,6 +387,9 @@ internal object WallpaperCapture {
     }
 
     private fun render(bitmap: Bitmap, placement: RectF, display: Rect): Bitmap {
+        if (bitmap.isRecycled || display.width() <= 0 || display.height() <= 0) {
+            return createBitmap(maxOf(1, display.width()), maxOf(1, display.height()))
+        }
         val output = createBitmap(display.width(), display.height())
         Canvas(output).drawBitmap(bitmap, null, placement, Paint(Paint.FILTER_BITMAP_FLAG))
         return output
@@ -402,12 +405,20 @@ internal object WallpaperCapture {
     }
 
     private fun plausible(region: FloatArray): Boolean =
-        region[0] >= -VIEW_SLACK && region[1] >= -VIEW_SLACK && region[0] + region[2] <= 1f + VIEW_SLACK && region[1] + region[3] <= 1f + VIEW_SLACK
+        region.size >= 4 &&
+        region.all { it.isFinite() } &&
+        region[2] > 0f && region[3] > 0f &&
+        region[0] >= -VIEW_SLACK && region[1] >= -VIEW_SLACK &&
+        region[0] + region[2] <= 1f + VIEW_SLACK && region[1] + region[3] <= 1f + VIEW_SLACK
 
     private fun zoomOf(region: FloatArray): Float =
-        minOf(1f / region[2], 1f / region[3]).coerceIn(1f, MAX_SANE_SCALE)
+        if (region.size < 4 || region[2] <= 0f || region[3] <= 0f) 1f
+        else minOf(1f / region[2], 1f / region[3]).coerceIn(1f, MAX_SANE_SCALE)
 
     private fun renderView(bitmap: Bitmap, region: FloatArray, zoom: Float, display: Rect): Bitmap {
+        if (bitmap.isRecycled || display.width() <= 0 || display.height() <= 0 || region.size < 4) {
+            return createBitmap(maxOf(1, display.width()), maxOf(1, display.height()))
+        }
         val width = region[2] * bitmap.width * zoom
         val height = region[3] * bitmap.height * zoom
         val centerX = (region[0] + region[2] / 2f) * bitmap.width
@@ -432,6 +443,9 @@ internal object WallpaperCapture {
     }
 
     private fun centerCrop(bitmap: Bitmap, display: Rect): Bitmap {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0 || display.width() <= 0 || display.height() <= 0) {
+            return createBitmap(maxOf(1, display.width()), maxOf(1, display.height()))
+        }
         val ratio = max(display.width().toFloat() / bitmap.width, display.height().toFloat() / bitmap.height)
         val width = (bitmap.width * ratio).roundToInt()
         val height = (bitmap.height * ratio).roundToInt()
@@ -441,6 +455,9 @@ internal object WallpaperCapture {
     }
 
     private fun sampledKey(bitmap: Bitmap): String {
+        if (bitmap.isRecycled || bitmap.width < 2 || bitmap.height < 2) {
+            return "${bitmap.width}x${bitmap.height}:0"
+        }
         val crc = CRC32()
         val wSpan = bitmap.width - 1
         val hSpan = bitmap.height - 1

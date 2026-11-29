@@ -25,41 +25,57 @@ class DepthProcessor(
 
     suspend fun process(frame: Bitmap?, scale: Float, key: String? = null, force: Boolean = false) = withContext(Dispatchers.Default) {
         lock.withLock {
-            if (!store.settings.value.enabled) return@withLock
-            val input = frame?.let(::limited) ?: return@withLock store.setStatus(DepthStatus.WAITING)
-            val frameKey = key ?: keyOf(input)
-            if (!force && frameKey == store.key) {
-                store.loadPreview()
-                return@withLock
-            }
-            store.setStatus(DepthStatus.EXTRACTING)
-            val subject = segmenter.subject(input)
-            when {
-                subject != null -> store.save(frameKey, FrameZoom.zoomed(subject, scale), subject)
-                segmenter.state.value == DepthModelState.UNAVAILABLE -> {
-                    store.clear()
-                    store.setStatus(DepthStatus.UNAVAILABLE)
+            try {
+                if (!store.settings.value.enabled) return@withLock
+                val input = frame?.let(::limited) ?: return@withLock store.setStatus(DepthStatus.WAITING)
+                val frameKey = key ?: keyOf(input)
+                if (!force && frameKey == store.key) {
+                    store.loadPreview()
+                    return@withLock
                 }
-                else -> {
-                    store.clear()
-                    store.setStatus(DepthStatus.NO_SUBJECT)
+                store.setStatus(DepthStatus.EXTRACTING)
+                val subject = segmenter.subject(input)
+                when {
+                    subject != null -> store.save(frameKey, FrameZoom.zoomed(subject, scale), subject)
+                    segmenter.state.value == DepthModelState.UNAVAILABLE -> {
+                        store.clear()
+                        store.setStatus(DepthStatus.UNAVAILABLE)
+                    }
+                    else -> {
+                        store.clear()
+                        store.setStatus(DepthStatus.NO_SUBJECT)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                store.clear()
+                store.setStatus(DepthStatus.NO_SUBJECT)
             }
         }
     }
 
     private fun limited(bitmap: Bitmap): Bitmap {
-        val source = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return bitmap
+        val source = (if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap) ?: bitmap
         val longest = max(source.width, source.height)
         if (longest <= MAX_SIDE) return source
         val ratio = MAX_SIDE.toFloat() / longest
-        return source.scale((source.width * ratio).roundToInt().coerceAtLeast(1), (source.height * ratio).roundToInt().coerceAtLeast(1))
+        return try {
+            source.scale((source.width * ratio).roundToInt().coerceAtLeast(1), (source.height * ratio).roundToInt().coerceAtLeast(1))
+        } catch (_: Throwable) {
+            source
+        }
     }
 
     private fun keyOf(bitmap: Bitmap): String {
-        val buffer = ByteBuffer.allocate(bitmap.byteCount)
-        bitmap.copyPixelsToBuffer(buffer)
-        return "${bitmap.width}x${bitmap.height}:" + CRC32().apply { update(buffer.array()) }.value
+        return try {
+            val buffer = ByteBuffer.allocate(bitmap.byteCount)
+            bitmap.copyPixelsToBuffer(buffer)
+            "${bitmap.width}x${bitmap.height}:" + CRC32().apply { update(buffer.array()) }.value
+        } catch (_: Throwable) {
+            "${bitmap.width}x${bitmap.height}:${System.currentTimeMillis()}"
+        }
     }
 
     private companion object {

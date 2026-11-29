@@ -38,17 +38,25 @@ internal object MetNorwaySource {
             else -> LocalTime.now().hour in DAY_START until DAY_END
         }
         val code = WeatherCodes.fromMetNorway(symbol.substringBefore('_'), isDay)
+        val airTemp = details.optDouble("air_temperature", Double.NaN)
+        if (airTemp.isNaN()) return null
         val temperatures = todayTemperatures(entries)
-        val wind = details.optDouble("wind_speed", 0.0)
+        val rawWind = details.optDouble("wind_speed", 0.0)
+        val wind = if (rawWind.isNaN()) 0.0 else rawWind
+        val rawHumidity = details.optDouble("relative_humidity", 0.0)
+        val humidity = if (rawHumidity.isFinite()) rawHumidity.roundToInt().coerceIn(0, 100) else 0
+        val windCalculated = wind * if (metric) MPS_TO_KMH else MPS_TO_MPH
+        val windInt = if (windCalculated.isFinite()) windCalculated.roundToInt().coerceAtLeast(0) else 0
+
         return WeatherSnapshot(
-            temperature = temperature(details.optDouble("air_temperature"), metric),
-            high = temperatures.maxOrNull()?.let { temperature(it, metric) } ?: 0,
-            low = temperatures.minOrNull()?.let { temperature(it, metric) } ?: 0,
+            temperature = temperature(airTemp, metric),
+            high = temperatures.maxOrNull()?.let { temperature(it, metric) } ?: temperature(airTemp, metric),
+            low = temperatures.minOrNull()?.let { temperature(it, metric) } ?: temperature(airTemp, metric),
             conditionCode = code,
             condition = WeatherCodes.condition(context, code),
             isDay = isDay,
-            humidity = details.optDouble("relative_humidity", 0.0).roundToInt(),
-            wind = (wind * if (metric) MPS_TO_KMH else MPS_TO_MPH).roundToInt(),
+            humidity = humidity,
+            wind = windInt,
             windUnit = if (metric) "km/h" else "mph",
             location = location,
             metric = metric,
@@ -61,14 +69,18 @@ internal object MetNorwaySource {
         val today = LocalDate.now(zone)
         val values = entries.mapNotNull { entry ->
             val time = runCatching { Instant.parse(entry.optString("time")) }.getOrNull() ?: return@mapNotNull null
-            val value = entry.optJSONObject("data")?.optJSONObject("instant")?.optJSONObject("details")?.optDouble("air_temperature")
+            val value = entry.optJSONObject("data")?.optJSONObject("instant")?.optJSONObject("details")?.optDouble("air_temperature", Double.NaN)
             if (value == null || value.isNaN() || time.atZone(zone).toLocalDate() != today) null else value
         }
         if (values.isNotEmpty()) return values
         return entries.take(FALLBACK_HOURS).mapNotNull { entry ->
-            entry.optJSONObject("data")?.optJSONObject("instant")?.optJSONObject("details")?.optDouble("air_temperature")?.takeIf { !it.isNaN() }
+            entry.optJSONObject("data")?.optJSONObject("instant")?.optJSONObject("details")?.optDouble("air_temperature", Double.NaN)?.takeIf { !it.isNaN() }
         }
     }
 
-    private fun temperature(celsius: Double, metric: Boolean): Int = (if (metric) celsius else celsius * 9.0 / 5.0 + 32.0).roundToInt()
+    private fun temperature(celsius: Double, metric: Boolean): Int {
+        if (celsius.isNaN()) return 0
+        val calc = if (metric) celsius else celsius * 9.0 / 5.0 + 32.0
+        return if (calc.isFinite()) calc.roundToInt() else 0
+    }
 }

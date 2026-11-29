@@ -39,7 +39,13 @@ class LocationSource(private val context: Context) {
             suspendCancellableCoroutine { continuation ->
                 val signal = CancellationSignal()
                 continuation.invokeOnCancellation { signal.cancel() }
-                manager.getCurrentLocation(provider, signal, context.mainExecutor) { continuation.resume(it) }
+                try {
+                    manager.getCurrentLocation(provider, signal, context.mainExecutor) { location ->
+                        if (continuation.isActive) continuation.resume(location)
+                    }
+                } catch (e: Exception) {
+                    if (continuation.isActive) continuation.resume(null)
+                }
             }
         }
     }
@@ -52,15 +58,19 @@ class LocationSource(private val context: Context) {
         } else {
             withTimeoutOrNull(TIMEOUT_MS) {
                 suspendCancellableCoroutine { continuation ->
-                    geocoder.getFromLocation(latitude, longitude, 1, object : Geocoder.GeocodeListener {
-                        override fun onGeocode(addresses: MutableList<Address>) {
-                            continuation.resume(addresses.firstOrNull())
-                        }
+                    try {
+                        geocoder.getFromLocation(latitude, longitude, 1, object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (continuation.isActive) continuation.resume(addresses.firstOrNull())
+                            }
 
-                        override fun onError(errorMessage: String?) {
-                            continuation.resume(null)
-                        }
-                    })
+                            override fun onError(errorMessage: String?) {
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                        })
+                    } catch (e: Exception) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
                 }
             }
         }
@@ -77,15 +87,19 @@ class LocationSource(private val context: Context) {
         } else {
             withTimeoutOrNull(TIMEOUT_MS) {
                 suspendCancellableCoroutine { continuation ->
-                    geocoder.getFromLocationName(query, 5, object : Geocoder.GeocodeListener {
-                        override fun onGeocode(addresses: MutableList<Address>) {
-                            continuation.resume(addresses)
-                        }
+                    try {
+                        geocoder.getFromLocationName(query, 5, object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (continuation.isActive) continuation.resume(addresses)
+                            }
 
-                        override fun onError(errorMessage: String?) {
-                            continuation.resume(emptyList())
-                        }
-                    })
+                            override fun onError(errorMessage: String?) {
+                                if (continuation.isActive) continuation.resume(emptyList())
+                            }
+                        })
+                    } catch (e: Exception) {
+                        if (continuation.isActive) continuation.resume(emptyList())
+                    }
                 }
             }.orEmpty()
         }
@@ -109,15 +123,19 @@ class LocationSource(private val context: Context) {
         } else {
             withTimeoutOrNull(TIMEOUT_MS) {
                 suspendCancellableCoroutine { continuation ->
-                    geocoder.getFromLocationName(query, 1, object : Geocoder.GeocodeListener {
-                        override fun onGeocode(addresses: MutableList<Address>) {
-                            continuation.resume(addresses.firstOrNull())
-                        }
+                    try {
+                        geocoder.getFromLocationName(query, 1, object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (continuation.isActive) continuation.resume(addresses.firstOrNull())
+                            }
 
-                        override fun onError(errorMessage: String?) {
-                            continuation.resume(null)
-                        }
-                    })
+                            override fun onError(errorMessage: String?) {
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                        })
+                    } catch (e: Exception) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
                 }
             }
         }

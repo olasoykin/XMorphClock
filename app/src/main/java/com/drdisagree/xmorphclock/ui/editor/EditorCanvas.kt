@@ -254,13 +254,14 @@ fun EditorCanvas(
                         var id: String?
                         var start = RectF()
                         var axes = 0f to 0f
-                        if (selectedRect != null &&
+                        val sel = currentSelected
+                        if (sel != null && selectedRect != null &&
                             hypot(down.position.x - selectedRect.right, down.position.y - selectedRect.bottom) < handlePx
                         ) {
-                            mode = if (currentResizable(currentSelected!!)) MODE_RESIZE else MODE_SCALE
-                            id = currentSelected
+                            mode = if (currentResizable(sel)) MODE_RESIZE else MODE_SCALE
+                            id = sel
                             start = RectF(selectedRect)
-                            axes = if (mode == MODE_RESIZE) currentResizeStart(currentSelected!!) else currentTransformStart(currentSelected!!)
+                            axes = if (mode == MODE_RESIZE) currentResizeStart(sel) else currentTransformStart(sel)
                         } else {
                             val hit = dragTarget(rects, down.position, currentSelected)
                             mode = if (hit != null) MODE_MOVE else MODE_NONE
@@ -419,16 +420,28 @@ fun EditorCanvas(
                                 }
 
                                 MODE_RESIZE -> {
-                                    val widthFactor = ((start.width() + total.x) / start.width()).coerceAtLeast(MIN_FACTOR)
-                                    val heightFactor = ((start.height() + total.y) / start.height()).coerceAtLeast(MIN_FACTOR)
-                                    currentResize(target, axes.first * widthFactor, axes.second * heightFactor)
+                                    val sw = start.width()
+                                    val sh = start.height()
+                                    if (sw > 0f && sh > 0f) {
+                                        val widthFactor = ((sw + total.x) / sw).coerceAtLeast(MIN_FACTOR)
+                                        val heightFactor = ((sh + total.y) / sh).coerceAtLeast(MIN_FACTOR)
+                                        if (widthFactor.isFinite() && heightFactor.isFinite()) {
+                                            currentResize(target, axes.first * widthFactor, axes.second * heightFactor)
+                                        }
+                                    }
                                 }
 
                                 MODE_SCALE -> {
-                                    val widthFactor = (start.width() + total.x) / start.width()
-                                    val heightFactor = (start.height() + total.y) / start.height()
-                                    val factor = ((widthFactor + heightFactor) / 2f).coerceAtLeast(MIN_FACTOR)
-                                    currentTransform(target, axes.first * factor, axes.second, 0f, 0f)
+                                    val sw = start.width()
+                                    val sh = start.height()
+                                    if (sw > 0f && sh > 0f) {
+                                        val widthFactor = (sw + total.x) / sw
+                                        val heightFactor = (sh + total.y) / sh
+                                        val factor = ((widthFactor + heightFactor) / 2f).coerceAtLeast(MIN_FACTOR)
+                                        if (factor.isFinite()) {
+                                            currentTransform(target, axes.first * factor, axes.second, 0f, 0f)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -574,13 +587,13 @@ private fun RectF.reaches(position: Offset, slop: Float): Boolean =
     position.x >= left - slop && position.x <= right + slop && position.y >= top - slop && position.y <= bottom + slop
 
 private fun cycleTarget(rects: Map<String, RectF>, position: Offset, selected: String?): String? {
-    val hits = hitsAt(rects, position).sortedBy { id -> rects.getValue(id).let { it.width() * it.height() } }
+    val hits = hitsAt(rects, position).sortedBy { id -> rects[id]?.let { it.width() * it.height() } ?: Float.MAX_VALUE }
     val first = hits.firstOrNull() ?: return null
     val key = ItemGroups.keyOf(first)
     val members = hits.filter { ItemGroups.belongs(key, it) }
     return when {
         selected == null -> key
-        ItemGroups.isGroup(selected) -> if (selected == key) members.first() else key
+        ItemGroups.isGroup(selected) -> if (selected == key) (members.firstOrNull() ?: key) else key
         !ItemGroups.belongs(key, selected) -> key
         else -> members.getOrNull(members.indexOf(selected) + 1) ?: key
     }
@@ -618,7 +631,7 @@ private fun dragTarget(rects: Map<String, RectF>, position: Offset, selected: St
     val hits = hitsAt(rects, position)
     if (selected != null && selected in hits) return selected
     if (ItemGroups.isGroup(selected) && rectOf(rects, selected)?.reaches(position, HIT_SLOP) == true) return selected
-    val first = hits.minByOrNull { id -> rects.getValue(id).let { it.width() * it.height() } } ?: return null
+    val first = hits.minByOrNull { id -> rects[id]?.let { it.width() * it.height() } ?: Float.MAX_VALUE } ?: return null
     return if (selected != null && !ItemGroups.isGroup(selected) && ItemGroups.belongs(ItemGroups.keyOf(first), selected)) first else ItemGroups.keyOf(first)
 }
 

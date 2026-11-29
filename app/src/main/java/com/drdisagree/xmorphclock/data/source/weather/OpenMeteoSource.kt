@@ -53,22 +53,31 @@ internal object OpenMeteoSource {
         val daily = root.optJSONObject("daily")
         val isDay = current.optInt("is_day", 1) == 1
         val code = WeatherCodes.fromWmo(current.optInt("weather_code", -1), isDay)
+        val currentTemp = current.optDouble("temperature_2m", Double.NaN)
+        if (currentTemp.isNaN()) return null
+        val dailyMax = daily?.optJSONArray("temperature_2m_max")?.optDouble(0, Double.NaN)
+        val dailyMin = daily?.optJSONArray("temperature_2m_min")?.optDouble(0, Double.NaN)
+        val windSpeed = current.optDouble("wind_speed_10m", 0.0).takeIf { !it.isNaN() } ?: 0.0
+        val uv = if (current.has("uv_index") && !current.isNull("uv_index")) {
+            current.optDouble("uv_index", Double.NaN).toFloat().takeIf { it.isFinite() }
+        } else null
+
         return WeatherSnapshot(
-            temperature = current.optDouble("temperature_2m").roundToInt(),
-            high = daily?.optJSONArray("temperature_2m_max")?.optDouble(0)?.roundToInt() ?: 0,
-            low = daily?.optJSONArray("temperature_2m_min")?.optDouble(0)?.roundToInt() ?: 0,
+            temperature = currentTemp.roundToInt(),
+            high = if (dailyMax != null && !dailyMax.isNaN()) dailyMax.roundToInt() else currentTemp.roundToInt(),
+            low = if (dailyMin != null && !dailyMin.isNaN()) dailyMin.roundToInt() else currentTemp.roundToInt(),
             conditionCode = code,
             condition = WeatherCodes.condition(context, code),
             isDay = isDay,
-            humidity = current.optInt("relative_humidity_2m"),
-            wind = current.optDouble("wind_speed_10m").roundToInt(),
+            humidity = current.optInt("relative_humidity_2m", 0).coerceIn(0, 100),
+            wind = windSpeed.roundToInt().coerceAtLeast(0),
             windUnit = if (metric) "km/h" else "mph",
             location = location,
             metric = metric,
             timestamp = System.currentTimeMillis(),
             sunrises = millis(daily?.optJSONArray("sunrise")),
             sunsets = millis(daily?.optJSONArray("sunset")),
-            uvIndex = if (current.has("uv_index") && !current.isNull("uv_index")) current.optDouble("uv_index").toFloat() else null,
+            uvIndex = uv,
             hourly = hourly(root.optJSONObject("hourly"))
         )
     }
@@ -81,11 +90,13 @@ internal object OpenMeteoSource {
         val temps = hourly.optJSONArray("temperature_2m") ?: return emptyList()
         val codes = hourly.optJSONArray("weather_code")
         val days = hourly.optJSONArray("is_day")
-        return (0 until times.length()).map { index ->
+        return (0 until times.length()).mapNotNull { index ->
+            val tempVal = temps.optDouble(index, Double.NaN)
+            if (tempVal.isNaN()) return@mapNotNull null
             val day = (days?.optInt(index, 1) ?: 1) == 1
             HourlyPoint(
                 time = times.optLong(index) * SECOND_MS,
-                temperature = temps.optDouble(index).roundToInt(),
+                temperature = tempVal.roundToInt(),
                 conditionCode = WeatherCodes.fromWmo(codes?.optInt(index, -1) ?: -1, day),
                 isDay = day
             )

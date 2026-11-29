@@ -112,12 +112,14 @@ import com.drdisagree.xmorphclock.domain.editor.ItemGroups
 import com.drdisagree.xmorphclock.domain.editor.LockTarget
 import com.drdisagree.xmorphclock.domain.editor.WidgetGrids
 import com.drdisagree.xmorphclock.domain.editor.WidgetZone
+import androidx.compose.foundation.BorderStroke
 import com.drdisagree.xmorphclock.domain.model.ClockFace
 import com.drdisagree.xmorphclock.domain.model.CompositionItem
 import com.drdisagree.xmorphclock.domain.model.EditScope
 import com.drdisagree.xmorphclock.domain.model.ElementKind
 import com.drdisagree.xmorphclock.domain.model.FaceGrid
 import com.drdisagree.xmorphclock.domain.model.FaceKind
+import com.drdisagree.xmorphclock.domain.model.FaceLayerType
 import com.drdisagree.xmorphclock.domain.model.FacePlacement
 import com.drdisagree.xmorphclock.domain.model.FacePreset
 import com.drdisagree.xmorphclock.domain.model.ItemState
@@ -177,6 +179,11 @@ private const val MORPH_MS = 460
 private val MAXIMIZED_DOCK_HEIGHT = 68.dp
 private val DRAG_THRESHOLD = 32.dp
 private val CARD_RADIUS = 20.dp
+private val CardShape = RoundedCornerShape(CARD_RADIUS)
+private val PlacedSlotShape = RoundedCornerShape(16.dp)
+private val SizeBadgeShape = RoundedCornerShape(8.dp)
+private val UsagePillShape = RoundedCornerShape(12.dp)
+private val TabsContainerShape = RoundedCornerShape(28.dp)
 private val BLOCK_PADDING = 10.dp
 private val CLOCK_PADDING = 10.dp
 private val CARD_RING = 2.5.dp
@@ -193,8 +200,11 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
+    val currentResources = LocalResources.current
     val defaultText = stringResource(R.string.default_text)
-    val elementNames = ElementKind.entries.associateWith { stringResource(elementLabel(it)) }
+    val elementNames = remember(currentResources) {
+        ElementKind.entries.associateWith { currentResources.getString(elementLabel(it)) }
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val editorState by editor.uiState.collectAsStateWithLifecycle()
     val styleStatus by viewModel.styleStatus.collectAsStateWithLifecycle()
@@ -256,7 +266,7 @@ fun HomeScreen(
     val userFonts by editor.userFonts.collectAsStateWithLifecycle()
     val fontFailed = stringResource(R.string.font_add_failed)
     val context = LocalContext.current
-    val resources by rememberUpdatedState(LocalResources.current)
+    val resources by rememberUpdatedState(currentResources)
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             pickingFont = false
@@ -264,8 +274,18 @@ fun HomeScreen(
         }
     }
     var addingElement by rememberSaveable { mutableStateOf(false) }
+    var pendingPhotoSize by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let { viewModel.onAddImage(it.toString(), elementNames.getValue(ElementKind.IMAGE)) }
+        val pickedSize = pendingPhotoSize
+        pendingPhotoSize = null
+        uri?.let {
+            viewModel.onAddImage(
+                uri = it.toString(),
+                name = elementNames[ElementKind.IMAGE] ?: "",
+                span = pickedSize?.first,
+                rowSpan = pickedSize?.second
+            )
+        }
     }
     var actionsFor by remember { mutableStateOf<FacePreset?>(null) }
     var naming by remember { mutableStateOf<FacePreset?>(null) }
@@ -289,7 +309,7 @@ fun HomeScreen(
 
     fun openEditorFor(itemId: Int? = null) {
         currentState.clockPreset?.let { preset ->
-            editor.open(viewModel.editTarget(itemId))
+            editor.open(viewModel.editTarget(itemId), viewModel.editorLayoutBounds())
             viewModel.onEdit(preset.style)
         }
     }
@@ -327,16 +347,20 @@ fun HomeScreen(
 
     var previewHeight by remember { mutableStateOf(0.dp) }
     var previewWidth by remember { mutableStateOf(0.dp) }
-    val fitScale = if (previewHeight > 0.dp && previewWidth > 0.dp) {
-        ((previewWidth - PREVIEW_SIDE_GAP * 2) / (previewHeight * aspect)).coerceIn(0.2f, 1f)
+    val fitScale = if (previewHeight > 0.dp && previewWidth > 0.dp && aspect > 0f) {
+        val raw = ((previewWidth - PREVIEW_SIDE_GAP * 2) / (previewHeight * aspect))
+        if (raw.isFinite()) raw.coerceIn(0.2f, 1f) else 1f
     } else 1f
     val reservedDock = MAXIMIZED_DOCK_HEIGHT - 12.dp
+    val minScale = minOf(0.25f, fitScale)
     val homeScale = if (previewHeight > 0.dp) {
-        ((previewHeight - (SHEET_MARGIN + facesHeight - reservedDock)) / previewHeight).coerceIn(0.25f, fitScale)
+        val raw = (previewHeight - (SHEET_MARGIN + facesHeight - reservedDock)) / previewHeight
+        if (raw.isFinite()) raw.coerceIn(minScale, fitScale) else fitScale
     } else fitScale
     val editScale = {
         if (previewHeight > 0.dp) {
-            ((previewHeight - (SHEET_MARGIN + editSheetHeight() + lift - reservedDock)) / previewHeight).coerceIn(0.25f, fitScale)
+            val raw = (previewHeight - (SHEET_MARGIN + editSheetHeight() + lift - reservedDock)) / previewHeight
+            if (raw.isFinite()) raw.coerceIn(minScale, fitScale) else fitScale
         } else fitScale
     }
     val previewScale = {
@@ -599,7 +623,14 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 sheetHandle = fullscreen,
                                 onSheetDrag = { sheetUp = it },
-                                onSheetTap = { sheetUp = !sheetUp }
+                                onSheetTap = { sheetUp = !sheetUp },
+                                onGridFull = {
+                                    Toast.makeText(
+                                        context,
+                                        resources.getString(R.string.widget_grid_full),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             )
                         } else {
                             val selectedClockStyle = if (state.composition.clockItem != null) state.clockPreset?.style else null
@@ -626,6 +657,11 @@ fun HomeScreen(
                                 onDismissSheet = { viewModel.onTargetSelected(null) },
                                 onFaceSelected = viewModel::onFaceSelected,
                                 onRemoveWidget = viewModel::onRemoveWidget,
+                                onSelectPlacedItem = viewModel::onSelectPlacedItem,
+                                onAddPhoto = { span, rowSpan ->
+                                    pendingPhotoSize = span to rowSpan
+                                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
                                 onAdd = { addingElement = true },
                                 onLongPress = { actionsFor = it },
                                 onEditItem = ::openEditorFor,
@@ -642,9 +678,10 @@ fun HomeScreen(
                 onAdd = { kind ->
                     addingElement = false
                     if (kind == ElementKind.IMAGE) {
+                        pendingPhotoSize = null
                         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     } else {
-                        viewModel.onAddElement(kind, elementNames.getValue(kind), defaultText)
+                        viewModel.onAddElement(kind, elementNames[kind] ?: "", defaultText)
                     }
                 },
                 onDismiss = { addingElement = false }
@@ -732,14 +769,16 @@ private fun HomePreview(state: HomeUiState, viewModel: HomeViewModel) {
     }
     val largeAnim = animateFloatAsState(if (showLarge) 1f else 0f, spec, label = "large")
     val sleepAnim = animateFloatAsState(if (state.previewMode == PreviewMode.AOD) 1f else 0f, spec, label = "sleep")
+    val extentsState = remember { mutableStateOf<Map<String, RectF>>(emptyMap()) }
+    val clockAnimatingState = remember { mutableStateOf(false) }
     val settled by remember(state.dragging, showLarge, state.previewMode) {
         derivedStateOf {
             !state.dragging &&
+                !clockAnimatingState.value &&
                 largeAnim.value == (if (showLarge) 1f else 0f) &&
                 sleepAnim.value == (if (state.previewMode == PreviewMode.AOD) 1f else 0f)
         }
     }
-    val extentsState = remember { mutableStateOf<Map<String, RectF>>(emptyMap()) }
     val gridIds = remember(state.gridWidgets) { state.gridWidgets.mapTo(HashSet()) { it.id } }
     val inlineIds = remember(state.inlineWidgets) { state.inlineWidgets.mapTo(HashSet()) { it.id } }
     val isClockAnalog = state.clockPreset?.face?.isAnalog == true || state.preview?.isAnalog == true
@@ -751,6 +790,7 @@ private fun HomePreview(state: HomeUiState, viewModel: HomeViewModel) {
         largeProgress = { largeAnim.value },
         sleepProgress = { sleepAnim.value },
         onExtents = { extentsState.value = it },
+        onAnimatingChange = { clockAnimatingState.value = it },
         animateChanges = !state.dragging,
         overlay = {
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -784,6 +824,7 @@ private fun HomePreview(state: HomeUiState, viewModel: HomeViewModel) {
                     onInlineRowsChange = viewModel::onInlineRowsChange,
                     onDragEnd = viewModel::onTargetDragEnd,
                     onToggleWidgetsPosition = viewModel::onToggleWidgetsPosition,
+                    onSelectWidgetItem = viewModel::onSelectPlacedItem,
                     onMeasured = { bounds, minY, maxY, minYByState, maxYByState ->
                         viewModel.onItemsMeasured(itemState, bounds, minY, maxY, minYByState, maxYByState)
                     }
@@ -801,7 +842,7 @@ private fun HorizontalPreviewModeTabs(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
+        shape = TabsContainerShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 2.dp
     ) {
@@ -1078,6 +1119,8 @@ private fun TargetCustomizationSheet(
     onDismissSheet: () -> Unit,
     onFaceSelected: (Int) -> Unit,
     onRemoveWidget: (Int) -> Unit,
+    onSelectPlacedItem: (Int) -> Unit,
+    onAddPhoto: (Int, Int) -> Unit,
     onAdd: () -> Unit,
     onLongPress: (FacePreset) -> Unit,
     onEditItem: (Int?) -> Unit,
@@ -1104,14 +1147,51 @@ private fun TargetCustomizationSheet(
         faces[FaceKind.WIDGET].orEmpty().filterNot { FaceKind.WIDGET.isMine(it.style) } +
             faces[FaceKind.WEATHER].orEmpty().filterNot { FaceKind.WEATHER.isMine(it.style) }
     }
+    val imageWidgets = remember(faces) {
+        faces[FaceKind.WIDGET].orEmpty().filter { preset ->
+            preset.face.layers.any { it.type == FaceLayerType.IMAGE }
+        }
+    }
     val gridSections = remember(allWidgets) {
-        sectionsOf(allWidgets.filter { WidgetGrids.zoneOf(it.face) == WidgetZone.GRID_1X4 })
+        val raw = sectionsOf(
+            allWidgets.filter {
+                WidgetGrids.zoneOf(it.face) == WidgetZone.GRID_1X4 &&
+                    it.face.category != CustomFaces.ELEMENT_CATEGORY
+            }
+        ).mapNotNull { section ->
+            val filtered = section.faces.filterNot { it.face.category == CustomFaces.ELEMENT_CATEGORY }
+            if (filtered.isEmpty()) null else section.copy(faces = filtered)
+        }
+        val largeSection = raw.firstOrNull { it.category == CustomFaces.LARGE_CATEGORY }
+        if (largeSection == null) raw
+        else {
+            val withoutLarge = raw.filterNot { it.category == CustomFaces.LARGE_CATEGORY }
+            val mediumIdx = withoutLarge.indexOfFirst { it.category == "medium" }
+            val insertAt = if (mediumIdx >= 0) mediumIdx + 1 else 0
+            withoutLarge.toMutableList().apply { add(insertAt, largeSection) }
+        }
     }
     val inlineSections = remember(allWidgets) {
-        sectionsOf(allWidgets.filter { WidgetGrids.zoneOf(it.face) == WidgetZone.INLINE_1X2 })
+        sectionsOf(
+            allWidgets.filter {
+                WidgetGrids.zoneOf(it.face) == WidgetZone.INLINE_1X2 &&
+                    it.face.category != CustomFaces.ELEMENT_CATEGORY
+            }
+        ).mapNotNull { section ->
+            val filtered = section.faces.filterNot { it.face.category == CustomFaces.ELEMENT_CATEGORY }
+            if (filtered.isEmpty()) null else section.copy(faces = filtered)
+        }
     }
     val gridSlots = remember(gridWidgets, faceMap) {
-        gridWidgets.map { PlacedWidgetSlot(it.id, faceMap[it.style]?.name) }
+        gridWidgets.map { item ->
+            val f = faceMap[item.style]
+            PlacedWidgetSlot(
+                id = item.id,
+                label = f?.name,
+                span = WidgetGrids.spanOf(item, f),
+                rowSpan = WidgetGrids.rowSpanOf(item, f)
+            )
+        }
     }
     val inlineSlots = remember(inlineWidgets, faceMap) {
         inlineWidgets.map { PlacedWidgetSlot(it.id, faceMap[it.style]?.name) }
@@ -1213,21 +1293,29 @@ private fun TargetCustomizationSheet(
                 LockTarget.WIDGET_GRID -> WidgetCarouselsBody(
                     zone = WidgetZone.GRID_1X4,
                     placedSlots = gridSlots,
+                    selectedSlotId = selectedItem,
                     sections = gridSections,
+                    imagePresets = imageWidgets,
                     selectedStyles = widgetStyles,
                     onSelectPreset = onFaceSelected,
+                    onSelectPlaced = onSelectPlacedItem,
                     onEditPlaced = onEditItem,
-                    onRemovePlaced = onRemoveWidget
+                    onRemovePlaced = onRemoveWidget,
+                    onAddPhoto = onAddPhoto
                 )
 
                 LockTarget.INLINE_GRID -> WidgetCarouselsBody(
                     zone = WidgetZone.INLINE_1X2,
                     placedSlots = inlineSlots,
+                    selectedSlotId = selectedItem,
                     sections = inlineSections,
+                    imagePresets = emptyList(),
                     selectedStyles = widgetStyles,
                     onSelectPreset = onFaceSelected,
+                    onSelectPlaced = onSelectPlacedItem,
                     onEditPlaced = onEditItem,
-                    onRemovePlaced = onRemoveWidget
+                    onRemovePlaced = onRemoveWidget,
+                    onAddPhoto = { _, _ -> }
                 )
 
                 LockTarget.SHORTCUTS -> {
@@ -1328,7 +1416,7 @@ private fun WidgetSheetHeader(
                 overflow = TextOverflow.Ellipsis
             )
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = UsagePillShape,
                 color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Text(
@@ -1383,7 +1471,7 @@ private fun ShortcutsSheetHeader(
             overflow = TextOverflow.Ellipsis
         )
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = TabsContainerShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1471,7 +1559,7 @@ private fun ShortcutsSheetBody(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(affordances, key = { it.id }) { affordance ->
+        items(affordances, key = { it.id }, contentType = { "shortcut" }) { affordance ->
             val isSelected = affordance.id.equals(currentShortcut.id, ignoreCase = true)
             val isEnabled = affordance.isEnabled
             val interaction = remember { MutableInteractionSource() }
@@ -1588,7 +1676,25 @@ internal fun affordanceLabel(affordance: LockscreenAffordance): String {
     return affordance.displayLabel(fallback)
 }
 
-private data class PlacedWidgetSlot(val id: Int, val label: String?)
+private data class PlacedWidgetSlot(
+    val id: Int,
+    val label: String?,
+    val span: Int = 1,
+    val rowSpan: Int = 1
+)
+
+private data class PhotoTemplate(
+    val span: Int,
+    val rowSpan: Int,
+    val labelRes: Int
+)
+
+private val PHOTO_TEMPLATES = listOf(
+    PhotoTemplate(2, 2, R.string.photo_widget_2x2),
+    PhotoTemplate(1, 2, R.string.photo_widget_1x2),
+    PhotoTemplate(2, 1, R.string.photo_widget_2x1),
+    PhotoTemplate(1, 1, R.string.photo_widget_1x1)
+)
 
 @Composable
 private fun ClockCarouselsBody(
@@ -1606,7 +1712,7 @@ private fun ClockCarouselsBody(
             contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            items(sections, key = { it.category }) { section ->
+            items(sections, key = { it.category }, contentType = { "clock_section" }) { section ->
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CarouselSectionHeader(
                         title = categoryLabel(section.category),
@@ -1616,7 +1722,7 @@ private fun ClockCarouselsBody(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(section.faces, key = { it.style }) { preset ->
+                        items(section.faces, key = { it.style }, contentType = { "clock_card" }) { preset ->
                             ClockCarouselCard(
                                 preset = preset,
                                 face = previews[preset.style] ?: preset.face,
@@ -1636,49 +1742,82 @@ private fun ClockCarouselsBody(
 private fun WidgetCarouselsBody(
     zone: WidgetZone,
     placedSlots: List<PlacedWidgetSlot>,
+    selectedSlotId: Int?,
     sections: List<FaceSection>,
+    imagePresets: List<FacePreset>,
     selectedStyles: Set<Int>,
     onSelectPreset: (Int) -> Unit,
+    onSelectPlaced: (Int) -> Unit,
     onEditPlaced: (Int) -> Unit,
-    onRemovePlaced: (Int) -> Unit
+    onRemovePlaced: (Int) -> Unit,
+    onAddPhoto: (Int, Int) -> Unit
 ) {
     CompositionLocalProvider(LocalFaceData provides LocalSampleFaceData.current) {
         val isInline = zone == WidgetZone.INLINE_1X2
+        val activeSlot = placedSlots.firstOrNull { it.id == selectedSlotId } ?: placedSlots.firstOrNull()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (placedSlots.isNotEmpty()) {
-                item(key = "placed_strip") {
+                item(key = "placed_strip", contentType = "placed_strip") {
                     PlacedSlotsRow(
                         slots = placedSlots,
+                        selectedSlotId = activeSlot?.id,
+                        showSizeBadge = !isInline,
+                        onSelect = onSelectPlaced,
                         onEdit = onEditPlaced,
                         onRemove = onRemovePlaced
                     )
                 }
             }
-            items(sections, key = { it.category }) { section ->
-                val visibleFaces = remember(section.faces) {
-                    section.faces.filterNot { it.face.category == CustomFaces.ELEMENT_CATEGORY }
-                }
-                if (visibleFaces.isEmpty()) return@items
+            items(sections, key = { it.category }, contentType = { "widget_section" }) { section ->
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CarouselSectionHeader(
                         title = categoryLabel(section.category),
-                        count = visibleFaces.size
+                        count = section.faces.size
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(visibleFaces, key = { it.style }) { preset ->
+                        items(section.faces, key = { it.style }, contentType = { "widget_card" }) { preset ->
                             WidgetCarouselCard(
                                 preset = preset,
                                 inline = isInline,
                                 selected = preset.style in selectedStyles,
                                 onClick = { onSelectPreset(preset.style) }
                             )
+                        }
+                    }
+                }
+            }
+            if (!isInline) {
+                item(key = "photos_section", contentType = "photos_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CarouselSectionHeader(
+                            title = categoryLabel(CustomFaces.PHOTO_CATEGORY),
+                            count = PHOTO_TEMPLATES.size + imagePresets.size
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(PHOTO_TEMPLATES, key = { "photo_${it.span}x${it.rowSpan}" }, contentType = { "photo_template" }) { template ->
+                                PhotoTemplateCard(
+                                    template = template,
+                                    onClick = { onAddPhoto(template.span, template.rowSpan) }
+                                )
+                            }
+                            items(imagePresets, key = { "user_img_${it.style}" }, contentType = { "widget_card" }) { preset ->
+                                WidgetCarouselCard(
+                                    preset = preset,
+                                    inline = false,
+                                    selected = preset.style in selectedStyles,
+                                    onClick = { onSelectPreset(preset.style) }
+                                )
+                            }
                         }
                     }
                 }
@@ -1690,6 +1829,9 @@ private fun WidgetCarouselsBody(
 @Composable
 private fun PlacedSlotsRow(
     slots: List<PlacedWidgetSlot>,
+    selectedSlotId: Int?,
+    showSizeBadge: Boolean,
+    onSelect: (Int) -> Unit,
     onEdit: (Int) -> Unit,
     onRemove: (Int) -> Unit
 ) {
@@ -1697,22 +1839,42 @@ private fun PlacedSlotsRow(
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(slots, key = { it.id }) { slot ->
+        items(slots, key = { it.id }, contentType = { "placed_slot" }) { slot ->
             val label = slot.label ?: stringResource(R.string.panel_item)
             val removeDesc = stringResource(R.string.action_remove)
+            val isSelected = slot.id == selectedSlotId
+            val containerColor by animateColorAsState(
+                if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                tween(180),
+                label = "slotContainer"
+            )
+            val contentColor by animateColorAsState(
+                if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                tween(180),
+                label = "slotContent"
+            )
+            val border = if (isSelected) {
+                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                null
+            }
             Surface(
-                onClick = { onEdit(slot.id) },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = {
+                    if (isSelected) onEdit(slot.id) else onSelect(slot.id)
+                },
+                shape = PlacedSlotShape,
+                color = containerColor,
+                contentColor = contentColor,
+                border = border,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
+                    .semantics { selected = isSelected }
                     .testTag("placed_slot_${slot.id}")
             ) {
                 Row(
                     modifier = Modifier.padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = label,
@@ -1721,6 +1883,19 @@ private fun PlacedSlotsRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 128.dp)
                     )
+                    if (showSizeBadge) {
+                        Surface(
+                            shape = SizeBadgeShape,
+                            color = contentColor.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.widget_size_option, slot.span, slot.rowSpan),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { onRemove(slot.id) },
                         modifier = Modifier
@@ -1730,13 +1905,90 @@ private fun PlacedSlotsRow(
                     ) {
                         AppIcon(
                             icon = R.drawable.ic_cross,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            tint = contentColor,
                             size = 16.dp
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PhotoTemplateCard(
+    template: PhotoTemplate,
+    onClick: () -> Unit
+) {
+    val label = stringResource(template.labelRes)
+    val cardWidth = when {
+        template.span >= 2 && template.rowSpan >= 2 -> 112.dp
+        template.span >= 2 -> WIDGET_CARD_WIDE
+        template.rowSpan >= 2 -> 78.dp
+        else -> WIDGET_CARD_UNIT
+    }
+    val boxHeight = when {
+        template.rowSpan >= 2 -> 112.dp
+        else -> 72.dp
+    }
+    val shape = CardShape
+    Column(
+        modifier = Modifier
+            .width(cardWidth)
+            .clip(shape)
+            .combinedClickable(
+                interactionSource = null,
+                indication = ripple(),
+                role = Role.Button,
+                onClick = onClick
+            )
+            .testTag("photo_preset_${template.span}x${template.rowSpan}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(LABEL_GAP)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(boxHeight)
+                .clip(shape)
+                .background(ThumbInk)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
+                .padding(BLOCK_PADDING),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                AppIcon(
+                    icon = R.drawable.ic_wallpaper,
+                    tint = DarkPalette.onInk.copy(alpha = 0.88f),
+                    size = if (template.rowSpan >= 2) 28.dp else 22.dp
+                )
+                Text(
+                    text = stringResource(R.string.widget_size_option, template.span, template.rowSpan),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DarkPalette.onInk.copy(alpha = 0.78f)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                AppIcon(R.drawable.ic_plus, tint = MaterialTheme.colorScheme.onPrimaryContainer, size = 12.dp)
+            }
+        }
+        MarqueeText(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -1782,7 +2034,7 @@ private fun ClockCarouselCard(
         tween(200),
         label = "clockRing"
     )
-    val shape = RoundedCornerShape(CARD_RADIUS)
+    val shape = CardShape
     Column(
         modifier = Modifier
             .width(CLOCK_CARD_WIDTH)
@@ -1850,13 +2102,16 @@ private fun WidgetCarouselCard(
         label = "widgetRing"
     )
     val span = preset.face.span.coerceIn(1, FaceGrid.ROW_CELLS)
+    val rowSpan = WidgetGrids.rowSpanOf(preset.face)
     val cardWidth = when {
         inline -> INLINE_CARD_WIDTH
+        span >= 2 && rowSpan >= 2 -> 112.dp
         span >= 2 -> WIDGET_CARD_WIDE
+        rowSpan >= 2 -> 78.dp
         else -> WIDGET_CARD_UNIT
     }
     val previewSpan = if (inline) 2 else span
-    val shape = RoundedCornerShape(CARD_RADIUS)
+    val shape = CardShape
 
     Column(
         modifier = Modifier
