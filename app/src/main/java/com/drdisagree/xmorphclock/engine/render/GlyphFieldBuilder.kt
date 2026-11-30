@@ -117,6 +117,7 @@ internal object GlyphFieldBuilder {
     } catch (e: Throwable) {
         null
     }
+    }
 
     private fun level(value: Float): Byte = (value * LEVELS).roundToInt().coerceIn(0, LEVELS.toInt()).toByte()
 
