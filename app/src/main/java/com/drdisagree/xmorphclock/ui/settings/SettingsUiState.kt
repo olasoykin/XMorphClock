@@ -22,5 +22,7 @@ data class SettingsUiState(
     val depthStatus: DepthStatus = DepthStatus.OFF,
     val ownPresets: List<FacePreset> = emptyList(),
     val ownPreviews: Map<Int, ClockFace> = emptyMap(),
-    val loaded: Boolean = false
+    val loaded: Boolean = false,
+    val lyricsOnline: Boolean = true,
+    val nowPlaying: NowPlayingLyrics? = null
 )

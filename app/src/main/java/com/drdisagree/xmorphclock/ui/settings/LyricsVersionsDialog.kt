@@ -63,13 +63,13 @@ fun LyricsVersionsDialog(
         Text(
             stringResource(R.string.lyrics_versions_title),
             style = MaterialTheme.typography.titleLarge,
-            color = OnInk,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 24.dp)
         )
         Text(
             current.playing.title,
             style = MaterialTheme.typography.bodyMedium,
-            color = OnInkMuted,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 2.dp, bottom = 12.dp)
@@ -90,13 +90,13 @@ fun LyricsVersionsDialog(
                     val angle by rememberSpin(active = true, durationMs = SPIN_MS)
                     AppIcon(
                         R.drawable.ic_refresh,
-                        tint = OnInkMuted,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         size = 20.dp,
                         modifier = Modifier
                             .padding(end = 12.dp)
                             .graphicsLayer { rotationZ = angle }
                     )
-                    Text(stringResource(R.string.lyrics_versions_searching), style = MaterialTheme.typography.bodyMedium, color = OnInkMuted)
+                    Text(stringResource(R.string.lyrics_versions_searching), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 val list = rememberLazyListState()
@@ -129,7 +129,7 @@ fun LyricsVersionsDialog(
                             Text(
                                 stringResource(if (current.failed) R.string.lyrics_versions_failed else R.string.lyrics_versions_none),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = OnInkMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
                             )
                         }
@@ -164,15 +164,15 @@ private fun VersionRow(title: String, detail: String, selected: Boolean, onClick
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = OnInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = OnInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         AnimatedContent(
             targetState = selected,
             transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
             label = "versionCheck"
         ) { checked ->
-            if (checked) AppIcon(R.drawable.ic_check, tint = Accent, size = 20.dp, modifier = Modifier.padding(start = 12.dp))
+            if (checked) AppIcon(R.drawable.ic_check, tint = MaterialTheme.colorScheme.onSurface, size = 20.dp, modifier = Modifier.padding(start = 12.dp))
         }
     }
 }

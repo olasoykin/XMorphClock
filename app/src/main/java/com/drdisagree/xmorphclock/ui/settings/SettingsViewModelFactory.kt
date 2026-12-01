@@ -31,7 +31,12 @@ fun settingsViewModelFactory(container: AppContainer): ViewModelProvider.Factory
             exportPresetFile = container.exportPresets,
             readPresetFile = container.readPresetFile,
             importPresetFile = container.importPresets,
-            closePresetFile = container.closePresetFile
+            closePresetFile = container.closePresetFile,
+            setLyricsOnline = container.setLyricsOnline,
+            observeNowPlayingLyrics = container.observeNowPlayingLyrics,
+            setLyricsTuning = container.setLyricsTuning,
+            searchLyricsVersions = container.searchLyricsVersions,
+            pinLyricsVersion = container.pinLyricsVersion,
         )
     }
 }

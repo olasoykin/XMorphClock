@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.UserManager
 import androidx.core.content.ContextCompat
 import com.drdisagree.xmorphclock.data.mapper.CalendarJsonMapper
+import com.drdisagree.xmorphclock.data.mapper.LyricsTuningJsonMapper
 import com.drdisagree.xmorphclock.data.mapper.PaletteJsonMapper
 import com.drdisagree.xmorphclock.data.mapper.WeatherJsonMapper
 import com.drdisagree.xmorphclock.data.source.ClockFaces

@@ -39,4 +39,5 @@ object PrefKeys {
     const val DEFAULT_WALLPAPER_PREVIEW_ENABLED = true
     const val LYRICS_ONLINE = "lyrics_online"
     const val DEFAULT_LYRICS_ONLINE = true
+    const val LYRICS_TUNING = "lyrics_tuning"
 }

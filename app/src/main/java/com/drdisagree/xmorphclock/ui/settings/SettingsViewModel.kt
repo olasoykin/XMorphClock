@@ -72,7 +72,12 @@ class SettingsViewModel(
     private val exportPresetFile: ExportPresetsUseCase,
     private val readPresetFile: ReadPresetFileUseCase,
     private val importPresetFile: ImportPresetsUseCase,
-    private val closePresetFile: ClosePresetFileUseCase
+    private val closePresetFile: ClosePresetFileUseCase,
+    private val setLyricsOnline: SetLyricsOnlineUseCase,
+    observeNowPlayingLyrics: ObserveNowPlayingLyricsUseCase,
+    private val setLyricsTuning: SetLyricsTuningUseCase,
+    private val searchLyricsVersions: SearchLyricsVersionsUseCase,
+    private val pinLyricsVersion: PinLyricsVersionUseCase,
 ) : ViewModel() {
 
     private val notFound = MutableStateFlow(false)
@@ -94,15 +99,17 @@ class SettingsViewModel(
         combine(observeWeather(), notFound, cityResults, citySearching) { weather, missing, results, searching ->
             WeatherSearchUi(weather, missing, results, searching)
         },
-        combine(observeDepthSettings(), observeDepthStatus()) { depth, status -> depth to status },
+        combine(observeDepthSettings(), observeDepthStatus(), observeNowPlayingLyrics()) { depth, status, playing -> Triple(depth, status, playing) },
         combine(observeOwnPresets(), observeFaces(FaceKind.WEATHER), observeFaces(FaceKind.WIDGET)) { own, weathers, widgets ->
             own to composePresetPreviews(mapOf(FaceKind.CLOCK to own, FaceKind.WEATHER to weathers, FaceKind.WIDGET to widgets))
         }
-    ) { settings, weatherUi, (depth, depthStatus), (own, previews) ->
+    ) { settings, weatherUi, (depth, depthStatus, playing), (own, previews) ->
         SettingsUiState(
             clockEnabled = settings.clockEnabled,
             burnInProtection = settings.burnInProtection,
             wallpaperPreviewEnabled = settings.wallpaperPreviewEnabled,
+            lyricsOnline = settings.lyricsOnline,
+            nowPlaying = playing,
             themeMode = settings.themeMode,
             weather = weatherUi.weather,
             locationNotFound = weatherUi.missing,
@@ -221,6 +228,34 @@ class SettingsViewModel(
 
     fun onTransferDismiss() {
         transfer.value = null
+    }
+
+    fun onLyricsOnlineChange(enabled: Boolean) {
+        viewModelScope.launch { setLyricsOnline(enabled) }
+    }
+
+    fun onLyricsTuningChange(playing: NowPlayingLyrics, tuning: LyricsTuning) {
+        viewModelScope.launch { setLyricsTuning(playing.key, tuning) }
+    }
+
+    fun onOpenLyricsVersions(playing: NowPlayingLyrics) {
+        versionsJob?.cancel()
+        versionsState.value = LyricsVersionsUiState(playing)
+        versionsJob = viewModelScope.launch {
+            val found = searchLyricsVersions(playing)
+            versionsState.value = LyricsVersionsUiState(playing, loading = false, versions = found.orEmpty(), failed = found == null)
+        }
+    }
+
+    fun onPickLyricsVersion(version: LyricsVersion?) {
+        val playing = versionsState.value?.playing ?: return
+        onLyricsVersionsDismiss()
+        viewModelScope.launch { pinLyricsVersion(playing, version) }
+    }
+
+    fun onLyricsVersionsDismiss() {
+        versionsJob?.cancel()
+        versionsState.value = null
     }
 
     override fun onCleared() {
