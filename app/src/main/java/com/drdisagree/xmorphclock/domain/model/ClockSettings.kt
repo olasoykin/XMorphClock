@@ -8,5 +8,6 @@ data class ClockSettings(
     val composition: Composition = Composition(),
     val shortcutLeft: String = SystemShortcut.DEFAULT_LEFT.id,
     val shortcutRight: String = SystemShortcut.DEFAULT_RIGHT.id,
-    val wallpaperPreviewEnabled: Boolean = true
+    val wallpaperPreviewEnabled: Boolean = true,
+    val lyricsOnline: Boolean = true
 )

@@ -37,4 +37,6 @@ object PrefKeys {
     const val DEFAULT_CLOCK_ENABLED = true
     const val DEFAULT_BURN_IN = true
     const val DEFAULT_WALLPAPER_PREVIEW_ENABLED = true
+    const val LYRICS_ONLINE = "lyrics_online"
+    const val DEFAULT_LYRICS_ONLINE = true
 }

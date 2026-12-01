@@ -43,13 +43,10 @@ import androidx.compose.ui.unit.dp
 import com.drdisagree.xmorphclock.R
 import com.drdisagree.xmorphclock.domain.model.LyricsVersion
 import com.drdisagree.xmorphclock.ui.components.AppIcon
-import com.drdisagree.xmorphclock.ui.components.DialogButton
-import com.drdisagree.xmorphclock.ui.components.GlassDialogFrame
+import com.drdisagree.xmorphclock.ui.components.ExpressiveDialogFrame
+import com.drdisagree.xmorphclock.ui.components.ExpressiveTonalButton
 import com.drdisagree.xmorphclock.ui.components.rememberSpin
 import com.drdisagree.xmorphclock.ui.components.fadingEdges
-import com.drdisagree.xmorphclock.ui.theme.Accent
-import com.drdisagree.xmorphclock.ui.theme.OnInk
-import com.drdisagree.xmorphclock.ui.theme.OnInkMuted
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -61,8 +58,8 @@ fun LyricsVersionsDialog(
 ) {
     var shown by remember { mutableStateOf(state) }
     LaunchedEffect(state) { if (state != null) shown = state }
-    GlassDialogFrame(state != null, onDismiss) {
-        val current = state ?: shown ?: return@GlassDialogFrame
+    ExpressiveDialogFrame(state != null, onDismiss) {
+        val current = state ?: shown ?: return@ExpressiveDialogFrame
         Text(
             stringResource(R.string.lyrics_versions_title),
             style = MaterialTheme.typography.titleLarge,
@@ -145,15 +142,17 @@ fun LyricsVersionsDialog(
                 .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 24.dp)
                 .fillMaxWidth()
         ) {
-            DialogButton(stringResource(R.string.action_close), primary = false, onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            ExpressiveTonalButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.action_close))
+            }
         }
     }
 }
 
 @Composable
 private fun VersionRow(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
-    val ring by animateColorAsState(if (selected) Accent else Color.Transparent, tween(220), label = "versionRing")
-    val fill by animateColorAsState(if (selected) Accent.copy(alpha = SELECTED_FILL) else OnInk.copy(alpha = ROW_FILL), tween(220), label = "versionFill")
+    val ring by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, tween(220), label = "versionRing")
+    val fill by animateColorAsState(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, tween(220), label = "versionFill")
     Row(
         Modifier
             .fillMaxWidth()

@@ -5,46 +5,40 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.clickable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.Role
-import com.drdisagree.xmorphclock.ui.components.AppSwitch
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.drdisagree.xmorphclock.R
 import com.drdisagree.xmorphclock.domain.model.LyricsOrigin
 import com.drdisagree.xmorphclock.domain.model.LyricsTuning
 import com.drdisagree.xmorphclock.domain.model.NowPlayingLyrics
-import com.drdisagree.xmorphclock.domain.model.UiStyle
-import com.drdisagree.xmorphclock.ui.components.AppButton
-import com.drdisagree.xmorphclock.ui.components.GlassIconButton
+import com.drdisagree.xmorphclock.ui.components.ExpressiveIconButton
+import com.drdisagree.xmorphclock.ui.components.ExpressiveSwitch
+import com.drdisagree.xmorphclock.ui.components.ExpressiveTonalButton
 import com.drdisagree.xmorphclock.ui.components.MarqueeText
-import com.drdisagree.xmorphclock.ui.theme.LocalUiStyle
-import com.drdisagree.xmorphclock.ui.theme.OnInk
-import com.drdisagree.xmorphclock.ui.theme.OnInkMuted
 import java.text.DecimalFormat
 import kotlin.math.abs
 
@@ -58,7 +52,7 @@ internal fun LyricsCard(
 ) {
     var last by remember { mutableStateOf(playing) }
     if (playing != null) last = playing
-    GlassCard {
+    SectionCard {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -67,10 +61,10 @@ internal fun LyricsCard(
                 .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(stringResource(R.string.setting_lyrics_online), style = MaterialTheme.typography.bodyLarge, color = OnInk)
-                Text(stringResource(R.string.setting_lyrics_online_summary), style = MaterialTheme.typography.bodySmall, color = OnInkMuted)
+                Text(stringResource(R.string.setting_lyrics_online), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.setting_lyrics_online_summary), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            AppSwitch(selected = online, onSelect = onOnlineChange)
+            ExpressiveSwitch(checked = online, onCheckedChange = onOnlineChange)
         }
         AnimatedVisibility(
             visible = playing != null && (online || playing.origin == LyricsOrigin.PLAYER),
@@ -92,7 +86,7 @@ private fun SyncSection(playing: NowPlayingLyrics, onTuningChange: (LyricsTuning
             MarqueeText(
                 listOfNotNull(playing.title, playing.artist?.takeIf { it.isNotBlank() }).joinToString(SEPARATOR),
                 style = MaterialTheme.typography.titleSmall,
-                color = OnInk,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth(),
                 alignment = Alignment.CenterStart
             )
@@ -101,7 +95,7 @@ private fun SyncSection(playing: NowPlayingLyrics, onTuningChange: (LyricsTuning
                 transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
                 label = "lyricsStatus"
             ) { status ->
-                Text(status, style = MaterialTheme.typography.bodySmall, color = OnInkMuted)
+                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Row(
@@ -109,11 +103,11 @@ private fun SyncSection(playing: NowPlayingLyrics, onTuningChange: (LyricsTuning
                 .padding(start = 12.dp, end = 12.dp, top = 14.dp)
                 .fillMaxWidth()
                 .clip(WellShape)
-                .background(OnInk.copy(alpha = WELL_FILL))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassIconButton(
+            ExpressiveIconButton(
                 icon = R.drawable.ic_minus,
                 onClick = { nudge(-STEP_MS) },
                 size = 40.dp,
@@ -125,11 +119,11 @@ private fun SyncSection(playing: NowPlayingLyrics, onTuningChange: (LyricsTuning
                     transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
                     label = "lyricsOffset"
                 ) { offset ->
-                    Text(offsetLabel(offset), style = MaterialTheme.typography.titleSmall, color = OnInk, textAlign = TextAlign.Center)
+                    Text(offsetLabel(offset), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
                 }
-                Text(stringResource(R.string.lyrics_timing), style = MaterialTheme.typography.bodySmall, color = OnInkMuted)
+                Text(stringResource(R.string.lyrics_timing), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
-            GlassIconButton(
+            ExpressiveIconButton(
                 icon = R.drawable.ic_plus,
                 onClick = { nudge(STEP_MS) },
                 size = 40.dp,
@@ -161,7 +155,7 @@ private fun SyncSection(playing: NowPlayingLyrics, onTuningChange: (LyricsTuning
                 enter = fadeIn(tween(240)) + expandHorizontally(tween(320)),
                 exit = fadeOut(tween(160)) + shrinkHorizontally(tween(280))
             ) {
-                GlassIconButton(
+                ExpressiveIconButton(
                     icon = R.drawable.ic_reset,
                     onClick = { onTuningChange(tuning.copy(offsetMs = 0L, hidden = false)) },
                     size = 40.dp,
@@ -174,15 +168,13 @@ private fun SyncSection(playing: NowPlayingLyrics, onTuningChange: (LyricsTuning
 
 @Composable
 private fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val glass = LocalUiStyle.current == UiStyle.GLASS
-    AppButton(onClick = onClick, modifier = modifier, height = 40.dp, horizontalPadding = 16.dp) {
-        val color = if (glass) OnInk else LocalContentColor.current
+    ExpressiveTonalButton(onClick = onClick, modifier = modifier) {
         AnimatedContent(
             targetState = label,
             transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
             label = "lyricsAction"
         ) { text ->
-            Text(text, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }

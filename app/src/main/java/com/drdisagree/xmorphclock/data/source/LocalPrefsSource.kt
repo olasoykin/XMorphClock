@@ -30,7 +30,8 @@ class LocalPrefsSource(context: Context) {
             composition = CompositionJsonMapper.fromJson(prefs.getString(PrefKeys.COMPOSITION, null)),
             shortcutLeft = prefs.getString(PrefKeys.SHORTCUT_LEFT, null)?.trim()?.takeIf { it.isNotEmpty() } ?: SystemShortcut.DEFAULT_LEFT.id,
             shortcutRight = prefs.getString(PrefKeys.SHORTCUT_RIGHT, null)?.trim()?.takeIf { it.isNotEmpty() } ?: SystemShortcut.DEFAULT_RIGHT.id,
-            wallpaperPreviewEnabled = prefs.getBoolean(PrefKeys.WALLPAPER_PREVIEW_ENABLED, PrefKeys.DEFAULT_WALLPAPER_PREVIEW_ENABLED)
+            wallpaperPreviewEnabled = prefs.getBoolean(PrefKeys.WALLPAPER_PREVIEW_ENABLED, PrefKeys.DEFAULT_WALLPAPER_PREVIEW_ENABLED),
+            lyricsOnline = prefs.getBoolean(PrefKeys.LYRICS_ONLINE, PrefKeys.DEFAULT_LYRICS_ONLINE)
         )
 
     val hasConfiguredShortcuts: Boolean
@@ -104,6 +105,10 @@ class LocalPrefsSource(context: Context) {
     fun setWallpaperPreviewEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(PrefKeys.WALLPAPER_PREVIEW_ENABLED, enabled) }
     }
+
+    fun setLyricsOnline(enabled: Boolean) {
+        prefs.edit { putBoolean(PrefKeys.LYRICS_ONLINE, enabled) }
+    }
 }
 
 private val SETTINGS_KEYS = setOf(
@@ -114,5 +119,6 @@ private val SETTINGS_KEYS = setOf(
     PrefKeys.COMPOSITION,
     PrefKeys.SHORTCUT_LEFT,
     PrefKeys.SHORTCUT_RIGHT,
-    PrefKeys.WALLPAPER_PREVIEW_ENABLED
+    PrefKeys.WALLPAPER_PREVIEW_ENABLED,
+    PrefKeys.LYRICS_ONLINE
 )

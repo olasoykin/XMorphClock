@@ -21,4 +21,5 @@ interface SettingsRepository {
     suspend fun setWallpaperPreviewEnabled(enabled: Boolean)
     suspend fun setShortcut(slot: ShortcutSlot, affordanceId: String)
     suspend fun syncSystemShortcuts()
+    suspend fun setLyricsOnline(enabled: Boolean)
 }

@@ -118,6 +118,8 @@ dependencies {
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.kotlinx.serialization.core)
+    implementation(libs.lyricon.subscriber)
+    implementation(libs.superlyric.api)
     // implementation(libs.kyant.backdrop)
     // implementation(libs.kyant.shapes)
     implementation(libs.androidx.work.runtime)

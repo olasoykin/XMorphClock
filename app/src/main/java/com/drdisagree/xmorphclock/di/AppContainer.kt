@@ -242,6 +242,11 @@ class AppContainer(context: Context) {
     val observeStyleStatus = ObserveStyleStatusUseCase(settingsRepository, faceRepository)
     val checkRoot = CheckRootUseCase(statusRepository)
     val getLicenses = GetLicensesUseCase(licenseRepository)
+    val setLyricsOnline = SetLyricsOnlineUseCase(settingsRepository)
+    val observeNowPlayingLyrics = ObserveNowPlayingLyricsUseCase(lyricsRepository)
+    val setLyricsTuning = SetLyricsTuningUseCase(lyricsRepository)
+    val searchLyricsVersions = SearchLyricsVersionsUseCase(lyricsRepository)
+    val pinLyricsVersion = PinLyricsVersionUseCase(lyricsRepository)
 
     suspend fun handleLockscreenFrame(key: String, scale: Float) {
         val frame = wallpaperRepository.onLockscreenFrame(scale) ?: return

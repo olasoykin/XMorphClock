@@ -98,6 +98,11 @@ class SettingsRepositoryImpl(
         }
     }
 
+    override suspend fun setLyricsOnline(enabled: Boolean) = withContext(Dispatchers.IO) {
+        local.setLyricsOnline(enabled)
+        remote.edit { it.putBoolean(PrefKeys.LYRICS_ONLINE, enabled) }
+    }
+
     private fun push(settings: ClockSettings) {
         remote.edit {
             it.putBoolean(PrefKeys.CLOCK_ENABLED, settings.clockEnabled)
@@ -105,6 +110,7 @@ class SettingsRepositoryImpl(
             local.faceJson?.let { json -> it.putString(PrefKeys.FACE_JSON, json) }
             it.putBoolean(PrefKeys.BURN_IN, settings.burnInProtection)
             it.putBoolean(PrefKeys.WALLPAPER_PREVIEW_ENABLED, settings.wallpaperPreviewEnabled)
+            it.putBoolean(PrefKeys.LYRICS_ONLINE, settings.lyricsOnline)
             if (local.hasConfiguredShortcuts) {
                 it.putString(PrefKeys.SHORTCUT_LEFT, settings.shortcutLeft)
                 it.putString(PrefKeys.SHORTCUT_RIGHT, settings.shortcutRight)
