@@ -3,6 +3,7 @@ package com.drdisagree.xmorphclock.di
 import com.drdisagree.xmorphclock.domain.usecase.PinLyricsVersionUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SearchLyricsVersionsUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetLyricsTuningUseCase
+import com.drdisagree.xmorphclock.domain.usecase.SetLyricsOnlineUseCase
 import com.drdisagree.xmorphclock.domain.usecase.ObserveNowPlayingLyricsUseCase
 import com.drdisagree.xmorphclock.domain.repository.LyricsRepository
 import com.drdisagree.xmorphclock.data.source.LyricsTuningStore

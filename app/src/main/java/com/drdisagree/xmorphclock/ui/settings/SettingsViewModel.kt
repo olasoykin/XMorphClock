@@ -32,6 +32,7 @@ import com.drdisagree.xmorphclock.domain.usecase.ObserveNowPlayingLyricsUseCase
 import com.drdisagree.xmorphclock.domain.usecase.PinLyricsVersionUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SearchLyricsVersionsUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetLyricsTuningUseCase
+import com.drdisagree.xmorphclock.domain.usecase.SetLyricsOnlineUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetDepthOpacityUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetDepthWidgetsFrontUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetThemeModeUseCase
