@@ -44,3 +44,9 @@ desktop.ini
 # AI Studio
 .aistudio/
 /public/assets/aistudio/
+
+# VS Code local workspace
+.vscode/
+
+# Nested original repository
+/XMorphClock/
