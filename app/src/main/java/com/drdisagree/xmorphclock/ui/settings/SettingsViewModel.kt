@@ -10,6 +10,8 @@ import com.drdisagree.xmorphclock.domain.model.PresetFileError
 import com.drdisagree.xmorphclock.domain.model.ThemeMode
 import com.drdisagree.xmorphclock.domain.model.WeatherCity
 import com.drdisagree.xmorphclock.domain.model.WeatherSettings
+import com.drdisagree.xmorphclock.domain.usecase.AllowLyricsNetworkUseCase
+import com.drdisagree.xmorphclock.domain.usecase.ObserveLyricsNetworkUseCase
 import com.drdisagree.xmorphclock.domain.usecase.ClosePresetFileUseCase
 import com.drdisagree.xmorphclock.domain.usecase.ExportPresetsUseCase
 import com.drdisagree.xmorphclock.domain.usecase.ImportPresetsUseCase
@@ -39,6 +41,7 @@ import com.drdisagree.xmorphclock.domain.usecase.SetThemeModeUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetWallpaperPreviewEnabledUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetWeatherCityUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetWeatherLocationUseCase
+import com.drdisagree.xmorphclock.domain.usecase.StopLyricsNetworkUseCase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,6 +82,9 @@ class SettingsViewModel(
     private val setLyricsTuning: SetLyricsTuningUseCase,
     private val searchLyricsVersions: SearchLyricsVersionsUseCase,
     private val pinLyricsVersion: PinLyricsVersionUseCase,
+    private val allowLyricsNetwork: AllowLyricsNetworkUseCase,
+    private val observeLyricsNetwork: ObserveLyricsNetworkUseCase,
+    private val stopLyricsNetwork: StopLyricsNetworkUseCase,
 ) : ViewModel() {
 
     private val notFound = MutableStateFlow(false)
@@ -89,11 +95,16 @@ class SettingsViewModel(
     private val pendingImport = MutableStateFlow<PendingPresetImport?>(null)
     private val versionsState = MutableStateFlow<LyricsVersionsUiState?>(null)
     private var versionsJob: Job? = null
+    private val networkStatus = MutableStateFlow(LyricsNetworkStatus.IDLE)
 
     val lyricsVersions: StateFlow<LyricsVersionsUiState?> = versionsState.asStateFlow()
 
     val presetTransfer: StateFlow<PresetTransfer?> = transfer.asStateFlow()
     val presetImport: StateFlow<PendingPresetImport?> = pendingImport.asStateFlow()
+
+    val lyricsNetwork: StateFlow<LyricsNetworkUiState> = combine(observeLyricsNetwork(), networkStatus) { allowed, status ->
+        LyricsNetworkUiState(allowed, status)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, LyricsNetworkUiState())
 
     val uiState: StateFlow<SettingsUiState> = combine(
         observeSettings(),
@@ -257,6 +268,18 @@ class SettingsViewModel(
     fun onLyricsVersionsDismiss() {
         versionsJob?.cancel()
         versionsState.value = null
+    }
+
+    fun onAllowLyricsNetwork() {
+        if (networkStatus.value == LyricsNetworkStatus.APPLYING) return
+        networkStatus.value = LyricsNetworkStatus.APPLYING
+        viewModelScope.launch {
+            networkStatus.value = if (allowLyricsNetwork()) LyricsNetworkStatus.IDLE else LyricsNetworkStatus.FAILED
+        }
+    }
+
+    fun onStopLyricsNetwork() {
+        viewModelScope.launch { stopLyricsNetwork() }
     }
 
     override fun onCleared() {

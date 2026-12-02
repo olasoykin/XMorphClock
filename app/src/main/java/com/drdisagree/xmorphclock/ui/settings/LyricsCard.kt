@@ -49,7 +49,10 @@ internal fun LyricsCard(
     onOnlineChange: (Boolean) -> Unit,
     playing: NowPlayingLyrics?,
     onTuningChange: (NowPlayingLyrics, LyricsTuning) -> Unit,
-    onVersions: (NowPlayingLyrics) -> Unit
+    onVersions: (NowPlayingLyrics) -> Unit,
+    network: LyricsNetworkUiState,
+    onAllowNetwork: () -> Unit,
+    onStopNetwork: () -> Unit
 ) {
     var last by remember { mutableStateOf(playing) }
     if (playing != null) last = playing
@@ -66,6 +69,13 @@ internal fun LyricsCard(
                 Text(stringResource(R.string.setting_lyrics_online_summary), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ExpressiveSwitch(checked = online, onCheckedChange = onOnlineChange)
+        }
+        AnimatedVisibility(
+            visible = online && (network.allowed || playing?.networkBlocked == true),
+            enter = fadeIn(tween(240)) + expandVertically(tween(320)),
+            exit = fadeOut(tween(160)) + shrinkVertically(tween(280))
+        ) {
+            NetworkSection(network, onAllowNetwork, onStopNetwork)
         }
         AnimatedVisibility(
             visible = playing != null && (online || playing.origin == LyricsOrigin.PLAYER),
@@ -195,6 +205,31 @@ private fun offsetLabel(offset: Long): String {
     if (offset == 0L) return stringResource(R.string.lyrics_in_sync)
     val seconds = SECONDS_FORMAT.format(abs(offset) / MILLIS)
     return stringResource(if (offset > 0) R.string.lyrics_early else R.string.lyrics_late, seconds)
+}
+
+@Composable
+private fun NetworkSection(network: LyricsNetworkUiState, onAllowNetwork: () -> Unit, onStopNetwork: () -> Unit) {
+    Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
+        val title = if (network.allowed) R.string.lyrics_network_allowed else R.string.lyrics_network_blocked
+        val summary = if (network.allowed) R.string.lyrics_network_allowed_summary else R.string.lyrics_network_blocked_summary
+        Text(stringResource(title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        Text(stringResource(if (network.status == LyricsNetworkStatus.FAILED) R.string.lyrics_network_failed else summary), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+            if (network.allowed) {
+                ExpressiveTonalButton(onClick = onStopNetwork) {
+                    Text(stringResource(R.string.lyrics_network_stop))
+                }
+            } else {
+                val applying = network.status == LyricsNetworkStatus.APPLYING
+                ExpressiveTonalButton(
+                    onClick = onAllowNetwork,
+                    enabled = !applying
+                ) {
+                    Text(stringResource(if (applying) R.string.lyrics_network_applying else R.string.lyrics_network_allow))
+                }
+            }
+        }
+    }
 }
 
 private val WellShape = RoundedCornerShape(20.dp)

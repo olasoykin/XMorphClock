@@ -75,7 +75,7 @@ internal object LyricsHub {
             lastOrigin = origin
             lastKey = key
         }
-        LyricsReporter.update(key, title, artist, MediaWatcher.album, MediaWatcher.durationMs, origin)
+        LyricsReporter.update(key, title, artist, MediaWatcher.album, MediaWatcher.durationMs, origin, OnlineLyrics.blocked)
         val nextLyrics = found?.takeUnless { tuning.hidden }
         val baseClock = hub?.second ?: MediaWatcher.clock
         val nextClock = if (tuning.offsetMs == 0L) baseClock else baseClock?.let { it.copy(position = it.position + tuning.offsetMs) }

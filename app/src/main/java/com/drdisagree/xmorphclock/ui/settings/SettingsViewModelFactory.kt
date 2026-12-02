@@ -37,6 +37,9 @@ fun settingsViewModelFactory(container: AppContainer): ViewModelProvider.Factory
             setLyricsTuning = container.setLyricsTuning,
             searchLyricsVersions = container.searchLyricsVersions,
             pinLyricsVersion = container.pinLyricsVersion,
+            observeLyricsNetwork = container.observeLyricsNetwork,
+            allowLyricsNetwork = container.allowLyricsNetwork,
+            stopLyricsNetwork = container.stopLyricsNetwork,
         )
     }
 }

@@ -1,5 +1,9 @@
 package com.drdisagree.xmorphclock.di
 
+import com.drdisagree.xmorphclock.data.source.LyricsNetworkStore
+import com.drdisagree.xmorphclock.domain.usecase.AllowLyricsNetworkUseCase
+import com.drdisagree.xmorphclock.domain.usecase.ObserveLyricsNetworkUseCase
+import com.drdisagree.xmorphclock.domain.usecase.StopLyricsNetworkUseCase
 import com.drdisagree.xmorphclock.domain.usecase.PinLyricsVersionUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SearchLyricsVersionsUseCase
 import com.drdisagree.xmorphclock.domain.usecase.SetLyricsTuningUseCase
@@ -148,8 +152,9 @@ class AppContainer(context: Context) {
     private val faceRepository: FaceRepository = FaceRepositoryImpl(context, FaceOverrideSource(context), myFaces)
     private val settingsRepository: SettingsRepository =
         SettingsRepositoryImpl(LocalPrefsSource(context), XposedServiceSource)
+    private val lyricsNetworkStore = LyricsNetworkStore(context)
     private val lyricsRepository: LyricsRepository =
-        LyricsRepositoryImpl(LyricsStateSource(context), LyricsTuningStore(context), XposedServiceSource)
+        LyricsRepositoryImpl(LyricsStateSource(context), LyricsTuningStore(context), lyricsNetworkStore, XposedServiceSource)
     private val statusRepository: StatusRepository =
         StatusRepositoryImpl(XposedServiceSource, HookReportSource(context), ReportFileSource(context))
     private val wallpaperSource = WallpaperSource(context)
@@ -248,6 +253,9 @@ class AppContainer(context: Context) {
     val setLyricsTuning = SetLyricsTuningUseCase(lyricsRepository)
     val searchLyricsVersions = SearchLyricsVersionsUseCase(lyricsRepository)
     val pinLyricsVersion = PinLyricsVersionUseCase(lyricsRepository)
+    val observeLyricsNetwork = ObserveLyricsNetworkUseCase(lyricsRepository)
+    val allowLyricsNetwork = AllowLyricsNetworkUseCase(lyricsRepository)
+    val stopLyricsNetwork = StopLyricsNetworkUseCase(lyricsRepository)
 
     suspend fun handleLockscreenFrame(key: String, scale: Float) {
         val frame = wallpaperRepository.onLockscreenFrame(scale) ?: return

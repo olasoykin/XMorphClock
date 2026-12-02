@@ -103,6 +103,13 @@
                 <action android:name="com.drdisagree.xmorphclock.action.REQUEST_CALENDAR" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".data.source.LyricsNetworkBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 

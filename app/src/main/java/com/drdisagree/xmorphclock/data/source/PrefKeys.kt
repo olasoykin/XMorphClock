@@ -40,4 +40,6 @@ object PrefKeys {
     const val LYRICS_ONLINE = "lyrics_online"
     const val DEFAULT_LYRICS_ONLINE = true
     const val LYRICS_TUNING = "lyrics_tuning"
+    const val LYRICS_NETWORK_STAMP = "lyrics_network_stamp"
+    const val LYRICS_NETWORK_ALLOWED = "lyrics_network_allowed"
 }

@@ -12,6 +12,7 @@ object LyricsContract {
     const val SENDER_PERMISSION = "android.permission.STATUS_BAR_SERVICE"
     const val EXTRA_ALBUM = "album"
     const val EXTRA_DURATION = "duration"
+    const val EXTRA_BLOCKED = "blocked"
 
     fun fileName(key: String): String {
         val digest = MessageDigest.getInstance(HASH).digest(key.toByteArray(Charsets.UTF_8))

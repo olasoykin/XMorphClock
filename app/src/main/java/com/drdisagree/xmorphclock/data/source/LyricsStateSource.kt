@@ -50,7 +50,8 @@ class LyricsStateSource(private val context: Context) {
             artist = intent.getStringExtra(LyricsContract.EXTRA_ARTIST),
             album = intent.getStringExtra(LyricsContract.EXTRA_ALBUM),
             durationMs = intent.getLongExtra(LyricsContract.EXTRA_DURATION, 0L),
-            origin = origin
+            origin = origin,
+            networkBlocked = intent.getBooleanExtra(LyricsContract.EXTRA_BLOCKED, false)
         )
     }
 }

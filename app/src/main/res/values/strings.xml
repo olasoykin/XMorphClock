@@ -692,4 +692,15 @@
     <string name="photo_widget_1x1">Photo 1×1</string>
     <string name="label_grid_size">Grid size</string>
     <string name="widget_size_option" translatable="false">%1$d×%2$d</string>
+    <string name="lyrics_network_blocked">Lyrics can\'t load on this ROM</string>
+    <string name="lyrics_network_blocked_summary">SystemUI has no internet here</string>
+    <string name="lyrics_network_failed">Couldn\'t apply. Check root access</string>
+    <string name="lyrics_network_allow">Allow network</string>
+    <string name="lyrics_network_applying">Applying</string>
+    <string name="lyrics_network_allowed">SystemUI network allowed</string>
+    <string name="lyrics_network_allowed_summary">Re-applied after every reboot</string>
+    <string name="lyrics_network_stop">Stop re-applying</string>
+    <string name="lyrics_network_dialog_title">Allow SystemUI network?</string>
+    <string name="lyrics_network_dialog_message">This ROM blocks SystemUI from the internet, so online lyrics can\'t load. XMorph can use root to change the SELinux policy and give SystemUI network access. It\'s re-applied after every reboot until you stop it.</string>
+    <string name="lyrics_network_dialog_confirm">Allow</string>
 </resources>

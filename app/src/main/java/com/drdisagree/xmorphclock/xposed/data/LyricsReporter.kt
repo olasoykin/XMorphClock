@@ -20,6 +20,7 @@ internal object LyricsReporter {
     private var album: String? = null
     private var durationMs = 0L
     private var origin = LyricsOrigin.NONE
+    private var blocked = false
 
     private val requestReceiver = object : BroadcastReceiver() {
         override fun onReceive(receiverContext: Context, intent: Intent) {
@@ -36,14 +37,15 @@ internal object LyricsReporter {
         }
     }
 
-    fun update(key: String?, title: String?, artist: String?, album: String?, durationMs: Long, origin: LyricsOrigin) {
-        if (key == this.key && title == this.title && artist == this.artist && album == this.album && durationMs == this.durationMs && origin == this.origin) return
+    fun update(key: String?, title: String?, artist: String?, album: String?, durationMs: Long, origin: LyricsOrigin, blocked: Boolean) {
+        if (key == this.key && title == this.title && artist == this.artist && album == this.album && durationMs == this.durationMs && origin == this.origin && blocked == this.blocked) return
         this.key = key
         this.title = title
         this.artist = artist
         this.album = album
         this.durationMs = durationMs
         this.origin = origin
+        this.blocked = blocked
         send()
     }
 
@@ -57,6 +59,7 @@ internal object LyricsReporter {
                 .putExtra(LyricsContract.EXTRA_ALBUM, album)
                 .putExtra(LyricsContract.EXTRA_DURATION, durationMs)
                 .putExtra(LyricsContract.EXTRA_ORIGIN, origin.name)
+                .putExtra(LyricsContract.EXTRA_BLOCKED, blocked)
         }
         runCatching { app.sendBroadcast(intent) }
     }

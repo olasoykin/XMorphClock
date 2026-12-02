@@ -120,6 +120,9 @@ object ModulePrefs {
             return tuningCache
         }
 
+    val lyricsNetworkStamp: Long
+        get() = long(PrefKeys.LYRICS_NETWORK_STAMP, 0L)
+
     val wallpaperView: FloatArray?
         get() = string(PrefKeys.WALLPAPER_VIEW)
             ?.split(',')

@@ -73,6 +73,8 @@ fun SettingsScreen(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.openPresetFile(it.toString()) }
     }
+    val lyricsNetwork by viewModel.lyricsNetwork.collectAsStateWithLifecycle()
+    var confirmNetwork by rememberSaveable { mutableStateOf(false) }
     SettingsPage(
         title = stringResource(R.string.tab_settings),
         loaded = state.loaded,
@@ -104,6 +106,14 @@ fun SettingsScreen(
             )
             PresetTransferDialog(transfer, viewModel::onTransferDismiss)
             LyricsVersionsDialog(lyricsVersions, viewModel::onPickLyricsVersion, viewModel::onLyricsVersionsDismiss)
+            LyricsNetworkDialog(
+                visible = confirmNetwork,
+                onConfirm = {
+                    confirmNetwork = false
+                    viewModel.onAllowLyricsNetwork()
+                },
+                onDismiss = { confirmNetwork = false }
+            )
         }
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -133,7 +143,10 @@ fun SettingsScreen(
             onOnlineChange = viewModel::onLyricsOnlineChange,
             playing = state.nowPlaying,
             onTuningChange = viewModel::onLyricsTuningChange,
-            onVersions = viewModel::onOpenLyricsVersions
+            onVersions = viewModel::onOpenLyricsVersions,
+            network = lyricsNetwork,
+            onAllowNetwork = { confirmNetwork = true },
+            onStopNetwork = viewModel::onStopLyricsNetwork
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsTile(
